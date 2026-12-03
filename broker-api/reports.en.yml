@@ -3948,6 +3948,1950 @@ paths:
         method: POST
         path: /v1/datasets/booking_billing_dcp_monthly_reports
         operationId: booking_billing_dcp_monthly_reports
+  /v2/datasets/booking_billing_dcp_daily_reports:
+    post:
+      operationId: booking_billing_dcp_daily_reports_v2
+      summary: Commission Daily Report (v2)
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_report
+      x-lbonly: false
+      description: |-
+        Queries the daily commission settlement summary of broker (AE) commission-split packages by ledger date, used for daily reconciliation of brokerage commission sharing.
+
+        ### Request parameters
+
+        - Combine business filters through `filters` (available fields are described under the filters section below), and use `page`, `page_size`, and `orderBy` to control pagination and sorting.
+
+        ### Business notes
+
+        The data is aggregated by ledger date, broker (AE), AE group, commission-split package, and currency, and can be filtered by ledger date, currency, and broker.
+
+        Each record carries the trade amount, divide base, AE commission, company (brokerage) commission, and currency.
+
+        It is typically used to reconcile each broker's daily trading volume and commission split across different commission-split packages.
+
+        ### Returns
+
+        On success, returns the matching record list together with pagination information. See the response definition for the meaning of each returned column.
+
+        ### Version notes
+
+        - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_daily_reports` is unchanged and keeps its original columns.
+        - Difference from v1: the `commission_amount` (total commission) column is replaced by `divide_base_amount` (divide base). All other columns are unchanged.
+        - Company commission `org_commission_amount` = divide base - AE commission. AE commission `broker_commission_amount` includes the virtual asset split.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Combines business filters. Omit a filter field to disable that filter.
+                  properties:
+                    biz_date:
+                      type: string
+                      description: Filters results by Ledger Date.
+                      example: '20260713'
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies
+                      example: HKD
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: LB851987964599174
+                page:
+                  type: integer
+                  description: Page number to retrieve, starting from `1`.
+                page_size:
+                  type: integer
+                  description: Number of records to return per page.
+            example:
+              filters: {}
+              page: 1
+              page_size: 20
+      responses:
+        '200':
+          description: On success, returns paginated Commission Daily Report records together with pagination metadata such as the page number, page size, and total record count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                      - list
+                      - total
+                    properties:
+                      list:
+                        type: array
+                        description: '**Returned value:** Records matching the query conditions.'
+                        items:
+                          type: object
+                          properties:
+                            biz_date:
+                              type: string
+                              description: '**Returned value:** Ledger Date. The date or time format follows the value returned by the API.'
+                            broker_code:
+                              type: string
+                              description: '**Returned value:** AE.'
+                            broker_team_code:
+                              type: string
+                              description: '**Returned value:** AE Group.'
+                            dcp_name:
+                              type: string
+                              description: '**Returned value:** Package Name.'
+                            trade_amount:
+                              type: string
+                              description: '**Returned value:** Trade Amt.'
+                            currency:
+                              type: string
+                              description: '**Returned value:** Currency.'
+                            broker_commission_amount:
+                              type: string
+                              description: '**Returned value:** AE Commission.'
+                            org_commission_amount:
+                              type: string
+                              description: '**Returned value:** Company Commission.'
+                            divide_base_amount:
+                              type: string
+                              description: '**Returned value:** Divide base, the commission base on which the AE commission split is calculated.'
+                      total:
+                        type: integer
+                        description: '**Returned value:** Total number of matching records, used for pagination.'
+              example:
+                code: 0
+                message: success
+                data:
+                  list:
+                    - biz_date: '20260713'
+                      broker_code: LB851987964599174
+                      broker_team_code: DT0001
+                      dcp_name: 北包包
+                      trade_amount: '4764142.00'
+                      currency: HKD
+                      broker_commission_amount: '1611.69'
+                      org_commission_amount: '16.27'
+                      divide_base_amount: '1627.96'
+                  total: 0
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-download:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_daily_reports/download
+        operationId: booking_billing_dcp_daily_reports_download_v2
+  /v2/datasets/booking_billing_dcp_daily_reports/download:
+    post:
+      operationId: booking_billing_dcp_daily_reports_download_v2
+      summary: Commission Daily Report Export (v2)
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_report
+      x-lbonly: false
+      description: |-
+        Export daily commission report records to a file. `filters` determines the export scope, and `down_fields` can limit the exported columns.
+
+        ### Export modes
+
+        - `mode: 0`: synchronous export; returns the download URL directly on success.
+        - `mode: 1`: asynchronous export; returns a `file_download_id` first, then call `GET /v1/datasets/download/{id}` to obtain the download URL.
+
+        ### Version notes
+
+        - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_daily_reports` is unchanged and keeps its original columns.
+        - Difference from v1: the `commission_amount` (total commission) column is replaced by `divide_base_amount` (divide base). All other columns are unchanged.
+        - Company commission `org_commission_amount` = divide base - AE commission. AE commission `broker_commission_amount` includes the virtual asset split.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Same fields as the filters of booking_billing_dcp_daily_reports_v2.yaml (the query capability).
+                  properties:
+                    biz_date:
+                      type: string
+                      description: Filters results by Ledger Date.
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                mode:
+                  type: integer
+                  default: 0
+                  description: Defaults to `0` (synchronous mode) when omitted.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Sync
+                    - value: 1
+                      label: Async
+                  example: 0
+                ext:
+                  type: string
+                  description: Download file format. Defaults to `csv` when omitted.
+                  enum:
+                    - csv
+                    - xlsx
+                  x-enum-details:
+                    - value: csv
+                      label: CSV
+                    - value: xlsx
+                      label: Excel
+                  example: csv
+                file_name:
+                  type: string
+                  description: Export file name. The server generates a name when omitted.
+                remark:
+                  type: string
+                  description: Remarks to save with this operation.
+                down_fields:
+                  type: array
+                  description: |-
+                    When omitted, all fields are exported; allowed values are listed under items.enum (the
+                    same field list as the query endpoint's data.list.items).
+                  items:
+                    type: string
+                    enum:
+                      - biz_date
+                      - broker_code
+                      - broker_team_code
+                      - dcp_name
+                      - trade_amount
+                      - currency
+                      - broker_commission_amount
+                      - org_commission_amount
+                      - divide_base_amount
+                    example: biz_date
+                ticket_content:
+                  type: string
+                  description: Information shown to the approver when download approval is enabled for the template.
+                ticket_preview_url:
+                  type: string
+                  description: Export approval detail URL. Used only when the export requires approval.
+                hide:
+                  type: integer
+                  description: Whether to hide this export from the download-record list.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Not Hidden
+                    - value: 1
+                      label: Hidden
+                  example: 0
+            example:
+              filters: {}
+              mode: 0
+              ext: csv
+              file_name: ''
+              remark: ''
+              down_fields: []
+              ticket_content: ''
+              ticket_preview_url: ''
+              hide: 0
+      responses:
+        '200':
+          description: On success, returns information about the Commission Daily Report Export task. Synchronous exports provide a download URL directly; asynchronous exports provide `file_download_id` for subsequent status queries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                        description: 'Returned in synchronous mode (`mode: 0`); empty in asynchronous mode.'
+                      file_download_id:
+                        type: string
+                        description: |-
+                          Returned in async mode (`mode: 1`); it is the `{id}` in
+                          `GET /v1/datasets/download/{id}`, which returns the final download URL.
+                      ticket_id:
+                        type: string
+                        description: '**Returned value:** Approval ticket ID. Returned only when the operation starts an approval workflow.'
+              example:
+                code: 0
+                message: success
+                data:
+                  url: https://b-api.longbridge.xyz/download/export_result.csv
+                  file_download_id: ''
+                  ticket_id: ''
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-parent:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_daily_reports
+        operationId: booking_billing_dcp_daily_reports_v2
+  /v2/datasets/booking_billing_dcp_monthly_reports:
+    post:
+      operationId: booking_billing_dcp_monthly_reports_v2
+      summary: Commission Monthly Report (v2)
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_report
+      x-lbonly: false
+      description: |-
+        Queries the monthly commission settlement summary of broker (AE) commission-split packages by ledger month, used for monthly reconciliation of brokerage commission sharing.
+
+        ### Request parameters
+
+        - Combine business filters through `filters` (available fields are described under the filters section below), and use `page`, `page_size`, and `orderBy` to control pagination and sorting.
+
+        ### Business notes
+
+        The data is aggregated by ledger month, broker (AE), AE group, commission-split package, and currency, and can be filtered by ledger month, currency, and broker.
+
+        Each record carries the trade amount, divide base, AE commission, company (brokerage) commission, and currency.
+
+        It is typically used to reconcile each broker's monthly trading volume and commission split across different commission-split packages.
+
+        ### Returns
+
+        On success, returns the matching record list together with pagination information. See the response definition for the meaning of each returned column.
+
+        ### Version notes
+
+        - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_monthly_reports` is unchanged and keeps its original columns.
+        - Difference from v1: the `commission_amount` (total commission) column is replaced by `divide_base_amount` (divide base). All other columns are unchanged.
+        - Company commission `org_commission_amount` = divide base - AE commission. AE commission `broker_commission_amount` includes the virtual asset split.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Combines business filters. Omit a filter field to disable that filter.
+                  properties:
+                    biz_month:
+                      type: string
+                      description: Filters results by Month.
+                      example: '202607'
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies
+                      example: HKD
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: DT851987964599174
+                page:
+                  type: integer
+                  description: Page number to retrieve, starting from `1`.
+                page_size:
+                  type: integer
+                  description: Number of records to return per page.
+            example:
+              filters: {}
+              page: 1
+              page_size: 20
+      responses:
+        '200':
+          description: On success, returns paginated Commission Monthly Report records together with pagination metadata such as the page number, page size, and total record count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                      - list
+                      - total
+                    properties:
+                      list:
+                        type: array
+                        description: '**Returned value:** Records matching the query conditions.'
+                        items:
+                          type: object
+                          properties:
+                            biz_month:
+                              type: string
+                              description: '**Returned value:** Month.'
+                            broker_code:
+                              type: string
+                              description: '**Returned value:** AE.'
+                            broker_team_code:
+                              type: string
+                              description: '**Returned value:** AE Group.'
+                            dcp_name:
+                              type: string
+                              description: '**Returned value:** Package Name.'
+                            trade_amount:
+                              type: string
+                              description: '**Returned value:** Trade Amt.'
+                            currency:
+                              type: string
+                              description: '**Returned value:** Currency.'
+                            broker_commission_amount:
+                              type: string
+                              description: '**Returned value:** AE Commission.'
+                            org_commission_amount:
+                              type: string
+                              description: '**Returned value:** Company Commission.'
+                            divide_base_amount:
+                              type: string
+                              description: '**Returned value:** Divide base, the commission base on which the AE commission split is calculated.'
+                      total:
+                        type: integer
+                        description: '**Returned value:** Total number of matching records, used for pagination.'
+              example:
+                code: 0
+                message: success
+                data:
+                  list:
+                    - biz_month: '202607'
+                      broker_code: DT851987964599174
+                      broker_team_code: ''
+                      dcp_name: 北包包
+                      trade_amount: '11236180.00'
+                      currency: HKD
+                      broker_commission_amount: '4210.55'
+                      org_commission_amount: '42.57'
+                      divide_base_amount: '4253.12'
+                  total: 0
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-download:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_monthly_reports/download
+        operationId: booking_billing_dcp_monthly_reports_download_v2
+  /v2/datasets/booking_billing_dcp_monthly_reports/download:
+    post:
+      operationId: booking_billing_dcp_monthly_reports_download_v2
+      summary: Commission Monthly Report Export (v2)
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_report
+      x-lbonly: false
+      description: |-
+        Export monthly commission report records to a file. `filters` determines the export scope, and `down_fields` can limit the exported columns.
+
+        ### Export modes
+
+        - `mode: 0`: synchronous export; returns the download URL directly on success.
+        - `mode: 1`: asynchronous export; returns a `file_download_id` first, then call `GET /v1/datasets/download/{id}` to obtain the download URL.
+
+        ### Version notes
+
+        - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_monthly_reports` is unchanged and keeps its original columns.
+        - Difference from v1: the `commission_amount` (total commission) column is replaced by `divide_base_amount` (divide base). All other columns are unchanged.
+        - Company commission `org_commission_amount` = divide base - AE commission. AE commission `broker_commission_amount` includes the virtual asset split.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Same fields as the filters of booking_billing_dcp_monthly_reports_v2.yaml (the query capability).
+                  properties:
+                    biz_month:
+                      type: string
+                      description: Filters results by Month.
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                mode:
+                  type: integer
+                  default: 0
+                  description: Defaults to `0` (synchronous mode) when omitted.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Sync
+                    - value: 1
+                      label: Async
+                  example: 0
+                ext:
+                  type: string
+                  description: Download file format. Defaults to `csv` when omitted.
+                  enum:
+                    - csv
+                    - xlsx
+                  x-enum-details:
+                    - value: csv
+                      label: CSV
+                    - value: xlsx
+                      label: Excel
+                  example: csv
+                file_name:
+                  type: string
+                  description: Export file name. The server generates a name when omitted.
+                remark:
+                  type: string
+                  description: Remarks to save with this operation.
+                down_fields:
+                  type: array
+                  description: |-
+                    When omitted, all fields are exported; allowed values are listed under items.enum (the
+                    same field list as the query endpoint's data.list.items).
+                  items:
+                    type: string
+                    enum:
+                      - biz_month
+                      - broker_code
+                      - broker_team_code
+                      - dcp_name
+                      - trade_amount
+                      - currency
+                      - broker_commission_amount
+                      - org_commission_amount
+                      - divide_base_amount
+                    example: biz_month
+                ticket_content:
+                  type: string
+                  description: Information shown to the approver when download approval is enabled for the template.
+                ticket_preview_url:
+                  type: string
+                  description: Export approval detail URL. Used only when the export requires approval.
+                hide:
+                  type: integer
+                  description: Whether to hide this export from the download-record list.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Not Hidden
+                    - value: 1
+                      label: Hidden
+                  example: 0
+            example:
+              filters: {}
+              mode: 0
+              ext: csv
+              file_name: ''
+              remark: ''
+              down_fields: []
+              ticket_content: ''
+              ticket_preview_url: ''
+              hide: 0
+      responses:
+        '200':
+          description: On success, returns information about the Commission Monthly Report Export task. Synchronous exports provide a download URL directly; asynchronous exports provide `file_download_id` for subsequent status queries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                        description: 'Returned in synchronous mode (`mode: 0`); empty in asynchronous mode.'
+                      file_download_id:
+                        type: string
+                        description: |-
+                          Returned in async mode (`mode: 1`); it is the `{id}` in
+                          `GET /v1/datasets/download/{id}`, which returns the final download URL.
+                      ticket_id:
+                        type: string
+                        description: '**Returned value:** Approval ticket ID. Returned only when the operation starts an approval workflow.'
+              example:
+                code: 0
+                message: success
+                data:
+                  url: https://b-api.longbridge.xyz/download/export_result.csv
+                  file_download_id: ''
+                  ticket_id: ''
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-parent:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_monthly_reports
+        operationId: booking_billing_dcp_monthly_reports_v2
+  /v2/datasets/booking_billing_dcp_yearly_reports:
+    post:
+      operationId: booking_billing_dcp_yearly_reports_v2
+      summary: Commission Annual Report (v2)
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_report
+      x-lbonly: false
+      description: |-
+        Queries the yearly commission settlement summary of broker (AE) commission-split packages, used for annual reconciliation of brokerage commission sharing.
+
+        ### Request parameters
+
+        - Combine business filters through `filters` (available fields are described under the filters section below), and use `page`, `page_size`, and `orderBy` to control pagination and sorting.
+
+        ### Business notes
+
+        The data is aggregated by ledger year, broker (AE), AE group, commission-split package, and currency, and can be filtered by ledger year, currency, and broker.
+
+        Each record carries the trade amount, divide base, AE commission, company (brokerage) commission, and currency.
+
+        It is typically used to reconcile each broker's yearly trading volume and commission split across different commission-split packages.
+
+        ### Returns
+
+        On success, returns the matching record list together with pagination information. See the response definition for the meaning of each returned column.
+
+        ### Version notes
+
+        - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_yearly_reports` is unchanged and keeps its original columns.
+        - Difference from v1: the `commission_amount` (total commission) column is replaced by `divide_base_amount` (divide base). All other columns are unchanged.
+        - Company commission `org_commission_amount` = divide base - AE commission. AE commission `broker_commission_amount` includes the virtual asset split.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Combines business filters. Omit a filter field to disable that filter.
+                  properties:
+                    biz_year:
+                      type: string
+                      description: Filters results by Year.
+                      example: '2026'
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies
+                      example: USD
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: '12'
+                page:
+                  type: integer
+                  description: Page number to retrieve, starting from `1`.
+                page_size:
+                  type: integer
+                  description: Number of records to return per page.
+            example:
+              filters: {}
+              page: 1
+              page_size: 20
+      responses:
+        '200':
+          description: On success, returns paginated Commission Annual Report records together with pagination metadata such as the page number, page size, and total record count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                      - list
+                      - total
+                    properties:
+                      list:
+                        type: array
+                        description: '**Returned value:** Records matching the query conditions.'
+                        items:
+                          type: object
+                          properties:
+                            biz_year:
+                              type: string
+                              description: '**Returned value:** Year.'
+                            broker_code:
+                              type: string
+                              description: '**Returned value:** AE.'
+                            broker_team_code:
+                              type: string
+                              description: '**Returned value:** AE Group.'
+                            dcp_name:
+                              type: string
+                              description: '**Returned value:** Package Name.'
+                            trade_amount:
+                              type: string
+                              description: '**Returned value:** Trade Amt.'
+                            currency:
+                              type: string
+                              description: '**Returned value:** Currency.'
+                            broker_commission_amount:
+                              type: string
+                              description: '**Returned value:** AE Commission.'
+                            org_commission_amount:
+                              type: string
+                              description: '**Returned value:** Company Commission.'
+                            divide_base_amount:
+                              type: string
+                              description: '**Returned value:** Divide base, the commission base on which the AE commission split is calculated.'
+                      total:
+                        type: integer
+                        description: '**Returned value:** Total number of matching records, used for pagination.'
+              example:
+                code: 0
+                message: success
+                data:
+                  list:
+                    - biz_year: '2026'
+                      broker_code: '12'
+                      broker_team_code: num11
+                      dcp_name: 经纪人分佣套餐20250511173418
+                      trade_amount: '81874.00'
+                      currency: USD
+                      broker_commission_amount: '0.00'
+                      org_commission_amount: '0.00'
+                      divide_base_amount: '0.00'
+                  total: 0
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-download:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_yearly_reports/download
+        operationId: booking_billing_dcp_yearly_reports_download_v2
+  /v2/datasets/booking_billing_dcp_yearly_reports/download:
+    post:
+      operationId: booking_billing_dcp_yearly_reports_download_v2
+      summary: Commission Annual Report Export (v2)
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_report
+      x-lbonly: false
+      description: |-
+        Export yearly commission report records to a file. `filters` determines the export scope, and `down_fields` can limit the exported columns.
+
+        ### Export modes
+
+        - `mode: 0`: synchronous export; returns the download URL directly on success.
+        - `mode: 1`: asynchronous export; returns a `file_download_id` first, then call `GET /v1/datasets/download/{id}` to obtain the download URL.
+
+        ### Version notes
+
+        - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_yearly_reports` is unchanged and keeps its original columns.
+        - Difference from v1: the `commission_amount` (total commission) column is replaced by `divide_base_amount` (divide base). All other columns are unchanged.
+        - Company commission `org_commission_amount` = divide base - AE commission. AE commission `broker_commission_amount` includes the virtual asset split.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Same fields as the filters of booking_billing_dcp_yearly_reports_v2.yaml (the query capability).
+                  properties:
+                    biz_year:
+                      type: string
+                      description: Filters results by Year.
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                mode:
+                  type: integer
+                  default: 0
+                  description: Defaults to `0` (synchronous mode) when omitted.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Sync
+                    - value: 1
+                      label: Async
+                  example: 0
+                ext:
+                  type: string
+                  description: Download file format. Defaults to `csv` when omitted.
+                  enum:
+                    - csv
+                    - xlsx
+                  x-enum-details:
+                    - value: csv
+                      label: CSV
+                    - value: xlsx
+                      label: Excel
+                  example: csv
+                file_name:
+                  type: string
+                  description: Export file name. The server generates a name when omitted.
+                remark:
+                  type: string
+                  description: Remarks to save with this operation.
+                down_fields:
+                  type: array
+                  description: |-
+                    When omitted, all fields are exported; allowed values are listed under items.enum (the
+                    same field list as the query endpoint's data.list.items).
+                  items:
+                    type: string
+                    enum:
+                      - biz_year
+                      - broker_code
+                      - broker_team_code
+                      - dcp_name
+                      - trade_amount
+                      - currency
+                      - broker_commission_amount
+                      - org_commission_amount
+                      - divide_base_amount
+                    example: biz_year
+                ticket_content:
+                  type: string
+                  description: Information shown to the approver when download approval is enabled for the template.
+                ticket_preview_url:
+                  type: string
+                  description: Export approval detail URL. Used only when the export requires approval.
+                hide:
+                  type: integer
+                  description: Whether to hide this export from the download-record list.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Not Hidden
+                    - value: 1
+                      label: Hidden
+                  example: 0
+            example:
+              filters: {}
+              mode: 0
+              ext: csv
+              file_name: ''
+              remark: ''
+              down_fields: []
+              ticket_content: ''
+              ticket_preview_url: ''
+              hide: 0
+      responses:
+        '200':
+          description: On success, returns information about the Commission Annual Report Export task. Synchronous exports provide a download URL directly; asynchronous exports provide `file_download_id` for subsequent status queries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                        description: 'Returned in synchronous mode (`mode: 0`); empty in asynchronous mode.'
+                      file_download_id:
+                        type: string
+                        description: |-
+                          Returned in async mode (`mode: 1`); it is the `{id}` in
+                          `GET /v1/datasets/download/{id}`, which returns the final download URL.
+                      ticket_id:
+                        type: string
+                        description: '**Returned value:** Approval ticket ID. Returned only when the operation starts an approval workflow.'
+              example:
+                code: 0
+                message: success
+                data:
+                  url: https://b-api.longbridge.xyz/download/export_result.csv
+                  file_download_id: ''
+                  ticket_id: ''
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-parent:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_yearly_reports
+        operationId: booking_billing_dcp_yearly_reports_v2
+  /v2/datasets/booking_billing_dcp_exception_reports:
+    post:
+      operationId: booking_billing_dcp_exception_reports_v2
+      summary: Exception Report
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_exception_report
+      x-lbonly: false
+      description: |-
+        Queries exception details in commission sharing: reversals, revised additions, and after-cutoff rows that are excluded from the commission daily, monthly, and annual reports and from the commission sharing details. Use it to reconcile how exception adjustments affect the AE commission split.
+
+        ### Request parameters
+
+        - Combine business filters through `filters` (available fields are described under the filters section below), and use `page`, `page_size`, and `orderBy` to control pagination and sorting.
+
+        ### Business notes
+
+        - Detail type `detail_type`: reversal, revised addition, or after cutoff.
+        - `biz_date` is the ledger date on which the exception detail is booked; `origin_ledger_date` is the ledger date the trade originally belonged to.
+        - Stock, fund, IPO, and virtual asset (`biz_type` = `9`) details are covered. For virtual asset rows, the trade amount, all amounts, and the currency are converted to the split currency.
+        - Company commission `org_commission_amount` = divide base `divide_base_amount` - AE commission `broker_commission_amount`.
+        - This endpoint is available in v2 only; there is no v1 counterpart.
+
+        ### Returns
+
+        On success, returns the matching record list together with pagination information. See the response definition for the meaning of each returned column.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Combines business filters. Omit a filter field to disable that filter.
+                  properties:
+                    biz_date:
+                      type: object
+                      description: Filters results by Ledger Date.
+                      properties:
+                        gte:
+                          type: string
+                          format: date
+                          description: Inclusive lower bound of the filter range.
+                        lte:
+                          type: string
+                          format: date
+                          description: Inclusive upper bound of the filter range.
+                    aaid:
+                      type: string
+                      description: Filters results by Client.
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: LB851987964599174
+                    broker_team_code:
+                      type: string
+                      description: |-
+                        Filters results by AE Group.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_teams_ref` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_teams_ref
+                      example: DT0001
+                    market:
+                      type: string
+                      description: Filters results by Market.
+                      enum:
+                        - US
+                        - HK
+                        - UK
+                        - SH
+                        - SZ
+                        - SG
+                        - KR
+                        - JP
+                        - AU
+                        - DE
+                        - CA
+                        - TH
+                        - ID
+                        - MY
+                        - TR
+                        - NA
+                        - OSL
+                        - HAS
+                        - EU
+                        - UT
+                        - GTMMF
+                      x-enum-details:
+                        - value: US
+                          label: US
+                        - value: HK
+                          label: HK
+                        - value: UK
+                          label: UK
+                        - value: SH
+                          label: SH
+                        - value: SZ
+                          label: SZ
+                        - value: SG
+                          label: SG
+                        - value: KR
+                          label: KR
+                        - value: JP
+                          label: JP
+                        - value: AU
+                          label: AU
+                        - value: DE
+                          label: DE
+                        - value: CA
+                          label: CA
+                        - value: TH
+                          label: TH
+                        - value: ID
+                          label: ID
+                        - value: MY
+                          label: MY
+                        - value: TR
+                          label: TR
+                        - value: NA
+                          label: NA
+                        - value: OSL
+                          label: OSL
+                        - value: HAS
+                          label: HAS
+                        - value: EU
+                          label: EU
+                        - value: UT
+                          label: UT
+                        - value: GTMMF
+                          label: GTMMF
+                      example: US
+                    detail_type:
+                      type: string
+                      description: Filters results by detail type. Omit it to query all types.
+                      enum:
+                        - '1'
+                        - '2'
+                        - '3'
+                      x-enum-details:
+                        - value: '1'
+                          label: Reversal
+                        - value: '2'
+                          label: Revised addition
+                        - value: '3'
+                          label: After cutoff
+                      example: '1'
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies_by_channel` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies_by_channel
+                      example: USD
+                    biz_type:
+                      type: string
+                      description: Filters results by Biz Type.
+                      enum:
+                        - '-1'
+                        - '1'
+                        - '2'
+                        - '3'
+                        - '4'
+                        - '5'
+                        - '6'
+                        - '7'
+                        - '8'
+                        - '-2'
+                        - '14'
+                        - '9'
+                      x-enum-details:
+                        - value: '-1'
+                          label: Fund Trading
+                        - value: '1'
+                          label: Stock Trading
+                        - value: '2'
+                          label: Interest Payable
+                        - value: '3'
+                          label: Interest Receive
+                        - value: '4'
+                          label: Withdrawals Of Fund
+                        - value: '5'
+                          label: Options Trading
+                        - value: '6'
+                          label: Transfer Fee
+                        - value: '7'
+                          label: Portfolio Fee
+                        - value: '8'
+                          label: Short Selling
+                        - value: '-2'
+                          label: IPO
+                        - value: '14'
+                          label: OTC
+                        - value: '9'
+                          label: Virtual Asset
+                      example: '1'
+                page:
+                  type: integer
+                  description: Page number to retrieve, starting from `1`.
+                page_size:
+                  type: integer
+                  description: Number of records to return per page.
+            example:
+              filters: {}
+              page: 1
+              page_size: 20
+      responses:
+        '200':
+          description: On success, returns paginated Exception Report records together with pagination metadata such as the page number, page size, and total record count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                      - list
+                      - total
+                    properties:
+                      list:
+                        type: array
+                        description: '**Returned value:** Records matching the query conditions.'
+                        items:
+                          type: object
+                          properties:
+                            biz_date:
+                              type: string
+                              description: '**Returned value:** Ledger Date. The date or time format follows the value returned by the API.'
+                            origin_ledger_date:
+                              type: string
+                              description: '**Returned value:** Original ledger date, the ledger date the trade originally belonged to.'
+                            detail_type:
+                              type: string
+                              description: '**Returned value:** Display text of the detail type (reversal, revised addition, or after cutoff).'
+                            detail_type_val:
+                              type: string
+                              description: 'Raw value of `detail_type`: `1` reversal, `2` revised addition, `3` after cutoff.'
+                              enum:
+                                - '1'
+                                - '2'
+                                - '3'
+                            member_id:
+                              type: string
+                              description: '**Returned value:** Member ID.'
+                            real_name:
+                              type: string
+                              description: '**Returned value:** Name.'
+                            origin_id:
+                              type: string
+                              description: '**Returned value:** A/C No..'
+                            broker_code:
+                              type: string
+                              description: '**Returned value:** AE.'
+                            broker_team_code:
+                              type: string
+                              description: '**Returned value:** AE Group.'
+                            market:
+                              type: string
+                              description: '**Returned value:** Market.'
+                            biz_type:
+                              type: string
+                              description: '**Returned value:** Biz Type.'
+                            biz_type_val:
+                              type: string
+                              description: Raw value of `biz_type`. The `biz_type` field contains the display value resolved through a dictionary or related record; this field contains the underlying code or ID.
+                            trade_amount:
+                              type: string
+                              description: '**Returned value:** Trade Amt.'
+                            currency:
+                              type: string
+                              description: '**Returned value:** Currency.'
+                            dcp_name:
+                              type: string
+                              description: '**Returned value:** Package Name.'
+                            broker_commission_amount:
+                              type: string
+                              description: '**Returned value:** AE Commission.'
+                            org_commission_amount:
+                              type: string
+                              description: '**Returned value:** Company Commission.'
+                            divide_base_amount:
+                              type: string
+                              description: '**Returned value:** Divide base, the commission base on which the AE commission split is calculated.'
+                      total:
+                        type: integer
+                        description: '**Returned value:** Total number of matching records, used for pagination.'
+              example:
+                code: 0
+                message: success
+                data:
+                  list:
+                    - biz_date: '20260714'
+                      origin_ledger_date: '20260713'
+                      detail_type: 截止后
+                      detail_type_val: '3'
+                      member_id: '1000000000000000000'
+                      real_name: 示例用户
+                      origin_id: H00000000
+                      broker_code: LB851987964599174
+                      broker_team_code: DT0001
+                      market: US
+                      biz_type: Stock Trading
+                      biz_type_val: '1'
+                      trade_amount: '1.00'
+                      currency: USD
+                      dcp_name: 北包包
+                      broker_commission_amount: '0.03'
+                      org_commission_amount: '0.07'
+                      divide_base_amount: '0.10'
+                  total: 0
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-download:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_exception_reports/download
+        operationId: booking_billing_dcp_exception_reports_download_v2
+  /v2/datasets/booking_billing_dcp_exception_reports/download:
+    post:
+      operationId: booking_billing_dcp_exception_reports_download_v2
+      summary: Exception Report Export
+      tags:
+        - 报表管理 (Reports)
+      x-permission-key:
+        - b2b_billing.dcp_exception_report
+      x-lbonly: false
+      description: |-
+        Export exception report records to a file. `filters` determines the export scope, and `down_fields` can limit the exported columns.
+
+        ### Export modes
+
+        - `mode: 0`: synchronous export; returns the download URL directly on success.
+        - `mode: 1`: asynchronous export; returns a `file_download_id` first, then call `GET /v1/datasets/download/{id}` to obtain the download URL.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: Same fields as the filters of booking_billing_dcp_exception_reports_v2.yaml (the query capability).
+                  properties:
+                    biz_date:
+                      type: object
+                      description: Filters results by Ledger Date.
+                      properties:
+                        gte:
+                          type: string
+                          format: date
+                          description: Inclusive lower bound of the filter range.
+                        lte:
+                          type: string
+                          format: date
+                          description: Inclusive upper bound of the filter range.
+                    aaid:
+                      type: string
+                      description: Filters results by Client.
+                    broker_code:
+                      type: string
+                      description: |-
+                        Filters results by AE.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_accounts_for_select` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: LB851987964599174
+                    broker_team_code:
+                      type: string
+                      description: |-
+                        Filters results by AE Group.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/broker_teams_ref` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_teams_ref
+                      example: DT0001
+                    market:
+                      type: string
+                      description: Filters results by Market.
+                      enum:
+                        - US
+                        - HK
+                        - UK
+                        - SH
+                        - SZ
+                        - SG
+                        - KR
+                        - JP
+                        - AU
+                        - DE
+                        - CA
+                        - TH
+                        - ID
+                        - MY
+                        - TR
+                        - NA
+                        - OSL
+                        - HAS
+                        - EU
+                        - UT
+                        - GTMMF
+                      x-enum-details:
+                        - value: US
+                          label: US
+                        - value: HK
+                          label: HK
+                        - value: UK
+                          label: UK
+                        - value: SH
+                          label: SH
+                        - value: SZ
+                          label: SZ
+                        - value: SG
+                          label: SG
+                        - value: KR
+                          label: KR
+                        - value: JP
+                          label: JP
+                        - value: AU
+                          label: AU
+                        - value: DE
+                          label: DE
+                        - value: CA
+                          label: CA
+                        - value: TH
+                          label: TH
+                        - value: ID
+                          label: ID
+                        - value: MY
+                          label: MY
+                        - value: TR
+                          label: TR
+                        - value: NA
+                          label: NA
+                        - value: OSL
+                          label: OSL
+                        - value: HAS
+                          label: HAS
+                        - value: EU
+                          label: EU
+                        - value: UT
+                          label: UT
+                        - value: GTMMF
+                          label: GTMMF
+                      example: US
+                    detail_type:
+                      type: string
+                      description: Filters results by detail type. Omit it to query all types.
+                      enum:
+                        - '1'
+                        - '2'
+                        - '3'
+                      x-enum-details:
+                        - value: '1'
+                          label: Reversal
+                        - value: '2'
+                          label: Revised addition
+                        - value: '3'
+                          label: After cutoff
+                      example: '1'
+                    currency:
+                      type: string
+                      description: |-
+                        Filters results by Currency.
+
+                        Values are dynamic. Call `GET /v1/datasets/refs/tenant_currencies_by_channel` to retrieve the current data dictionary, and use the returned entry's `key` as this parameter's value.
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies_by_channel
+                      example: USD
+                    biz_type:
+                      type: string
+                      description: Filters results by Biz Type.
+                      enum:
+                        - '-1'
+                        - '1'
+                        - '2'
+                        - '3'
+                        - '4'
+                        - '5'
+                        - '6'
+                        - '7'
+                        - '8'
+                        - '-2'
+                        - '14'
+                        - '9'
+                      x-enum-details:
+                        - value: '-1'
+                          label: Fund Trading
+                        - value: '1'
+                          label: Stock Trading
+                        - value: '2'
+                          label: Interest Payable
+                        - value: '3'
+                          label: Interest Receive
+                        - value: '4'
+                          label: Withdrawals Of Fund
+                        - value: '5'
+                          label: Options Trading
+                        - value: '6'
+                          label: Transfer Fee
+                        - value: '7'
+                          label: Portfolio Fee
+                        - value: '8'
+                          label: Short Selling
+                        - value: '-2'
+                          label: IPO
+                        - value: '14'
+                          label: OTC
+                        - value: '9'
+                          label: Virtual Asset
+                      example: '1'
+                mode:
+                  type: integer
+                  default: 0
+                  description: Defaults to `0` (synchronous mode) when omitted.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Sync
+                    - value: 1
+                      label: Async
+                  example: 0
+                ext:
+                  type: string
+                  description: Download file format. Defaults to `csv` when omitted.
+                  enum:
+                    - csv
+                    - xlsx
+                  x-enum-details:
+                    - value: csv
+                      label: CSV
+                    - value: xlsx
+                      label: Excel
+                  example: csv
+                file_name:
+                  type: string
+                  description: Export file name. The server generates a name when omitted.
+                remark:
+                  type: string
+                  description: Remarks to save with this operation.
+                down_fields:
+                  type: array
+                  description: |-
+                    When omitted, all fields are exported; allowed values are listed under items.enum (the
+                    same field list as the query endpoint's data.list.items).
+                  items:
+                    type: string
+                    enum:
+                      - biz_date
+                      - origin_ledger_date
+                      - detail_type
+                      - detail_type_val
+                      - member_id
+                      - real_name
+                      - origin_id
+                      - broker_code
+                      - broker_team_code
+                      - market
+                      - biz_type
+                      - biz_type_val
+                      - trade_amount
+                      - currency
+                      - dcp_name
+                      - broker_commission_amount
+                      - org_commission_amount
+                      - divide_base_amount
+                    example: biz_date
+                ticket_content:
+                  type: string
+                  description: Information shown to the approver when download approval is enabled for the template.
+                ticket_preview_url:
+                  type: string
+                  description: Export approval detail URL. Used only when the export requires approval.
+                hide:
+                  type: integer
+                  description: Whether to hide this export from the download-record list.
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: Not Hidden
+                    - value: 1
+                      label: Hidden
+                  example: 0
+            example:
+              filters: {}
+              mode: 0
+              ext: csv
+              file_name: ''
+              remark: ''
+              down_fields: []
+              ticket_content: ''
+              ticket_preview_url: ''
+              hide: 0
+      responses:
+        '200':
+          description: On success, returns information about the Commission Daily Report Export task. Synchronous exports provide a download URL directly; asynchronous exports provide `file_download_id` for subsequent status queries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      `0` indicates success. A non-zero value is a business error code, in which case
+                      `data` is usually empty.
+
+                      HTTP status codes use their standard semantics. A successful request normally
+                      returns `200`; errors may return `400`, `401`, `403`, `408`, or another applicable
+                      status. Interpret the HTTP status together with the business `code`.
+
+                      - `401`: The user is not authenticated.
+                      - `403`: The current account is not authorized to use this function. Grant access
+                        through User Permission.
+                    x-enum-details:
+                      - value: 0
+                        label: Success
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                        description: 'Returned in synchronous mode (`mode: 0`); empty in asynchronous mode.'
+                      file_download_id:
+                        type: string
+                        description: |-
+                          Returned in async mode (`mode: 1`); it is the `{id}` in
+                          `GET /v1/datasets/download/{id}`, which returns the final download URL.
+                      ticket_id:
+                        type: string
+                        description: '**Returned value:** Approval ticket ID. Returned only when the operation starts an approval workflow.'
+              example:
+                code: 0
+                message: success
+                data:
+                  url: https://b-api.longbridge.xyz/download/export_result.csv
+                  file_download_id: ''
+                  ticket_id: ''
+        '400':
+          description: Bad request. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: The user is not authenticated, or the login session has expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: The current account is not authorized to use this feature. Grant the required permission to the account in User Permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: The request timed out. Check the business error code in `code` and the error details in `message`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-parent:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_exception_reports
+        operationId: booking_billing_dcp_exception_reports_v2
   /report/export_task/cancel:
     post:
       operationId: export_task_cancel
