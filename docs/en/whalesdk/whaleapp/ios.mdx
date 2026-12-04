@@ -96,7 +96,9 @@ Initialize the SDK before opening any SDK page.
 LBWhaleAppConfigMultilingual *appName = [[LBWhaleAppConfigMultilingual alloc] initWithEn:@"My Trading App"
     zhCN:@"我的交易应用"
     zhHK:@"我的交易應用"];
-// Create the configuration object
+// Optional advanced configuration (model form); see LBWhaleAppExtraConfig
+LBWhaleAppExtraConfig *extraConfig = [[LBWhaleAppExtraConfig alloc] init];
+// Create the configuration object; the delegate must conform to both LBWhaleAppDelegate and LBWhaleAppRouterDelegate
 LBWhaleAppConfig *config = [[LBWhaleAppConfig alloc] initAppKey:@"LB_app_key"
     appSecret:@"LB_app_secret"
     appId:@"LB_app_id"
@@ -106,17 +108,25 @@ LBWhaleAppConfig *config = [[LBWhaleAppConfig alloc] initAppKey:@"LB_app_key"
     token:@"user_access_token"
     refreshToken:@"user_refresh_token"
     delegate:self
-    extraCustomConfig:nil];
+    extraConfigModel:extraConfig];
 // Set the theme, language, and other UI options (optional)
 config.theme = LBWhaleAppConfigThemeAuto;
 config.language = LBWhaleAppConfigLanguageEn;
 config.priceColorType = LBWhaleAppConfigPriceColorFollowUserSetting;
-config.env = LBWhaleAppConfigEnvProd;
 // Set the SDK page enter / exit delegate (optional)
 config.sdkUIDelegate = self;
 // Start the SDK
 [LBWhaleApp startWithConfig:config];
 ```
+
+Advanced configuration can be passed in either of two ways; use only one:
+
+- `extraConfigModel:` (recommended): pass an `LBWhaleAppExtraConfig` model. It is type-safe and covers share platforms, custom fonts, push-tip colors, and other settings. See [LBWhaleAppExtraConfig](#lb-whale-app-extra-config).
+- `extraCustomConfig:`: pass a dictionary. It stays compatible with earlier integrations and suits configuration delivered dynamically by a server. See [Custom parameters](#custom-parameters).
+
+Each of the two initializers has an overload with an `env:` parameter that specifies the runtime environment. `env` can only be set at initialization and is read-only afterward; production does not need it.
+
+The SDK does not persist Client credentials across launches. When the token expires at runtime, the SDK refreshes it automatically and rotates the token and refreshToken together. Broker App must store the latest credentials returned by the `lbWhaleAppTokenDidChange:refreshToken:` callback and pass them in on the next launch.
 
 <Warning>
 Use only the environment and credentials delivered for the project. Do not hard-code real `appSecret`, `token`, or `refreshToken` values into the code repository.
@@ -124,17 +134,24 @@ Use only the environment and credentials delivered for the project. Do not hard-
 
 ### Implement delegate methods {/* implement-delegate-methods */}
 
-Every method in `LBWhaleAppDelegate` is `@optional`; implement the ones the project needs. The methods below are described in SDK lifecycle order.
+SDK callbacks are split across two protocols. The same object implements both and is passed in through `delegate` at initialization:
+
+- `LBWhaleAppDelegate`: SDK lifecycle, credential, error, analytics, and H5-to-native call events.
+- `LBWhaleAppRouterDelegate`: hands URLs the SDK cannot handle to Broker App to open.
+
+Every method in both protocols is `@optional`; implement the ones the project needs. The methods below are described in SDK lifecycle order.
 
 #### Error code reference {/* error-code-reference */}
 
-The `domain` of `NSError` in SDK callbacks is always `@"LBWhaleApp"`. Common error codes:
+Every `NSError` the SDK produces has the `domain` `LBWhaleAppErrorDomain` (value `@"LBWhaleApp"`) and uses a two-level structure: `error.code` tells you which major branch to take, and `error.lbWhaleAppErrorReason` gives the specific reason. Branching on `error.code` alone always works; read the reason only when you need finer handling. For the complete list of reasons, see [Error handling](#error-handling).
 
-|error.code|Meaning|When it occurs|Handling|
+|error.code|Meaning|Common reasons|Handling|
 |---|---|---|---|
-|400|Invalid configuration parameter|A required parameter is missing at `startWithConfig:` (appKey / appSecret / appId / appName.en / defaultAccountChannel / webDomainPrefix / token / refreshToken), or the SDK was initialized twice|Check that every `LBWhaleAppConfig` field is complete, correct it, and start again|
-|401|Authentication invalidated|The Client was signed out by a sign-in from another location, or token renewal failed|Call `[LBWhaleApp logoutAndDestroy]` to destroy the SDK and guide the Client back to sign-in|
-|403xxx|Invalid API Key|The server rejected the appKey|On any error starting with 403, such as 403201 or 403203, verify the appKey and contact the server team to investigate|
+|400|Integration or call problem|A required configuration field is missing (`InvalidConfig`), the SDK was started twice (`AlreadyStarted`), or the SDK is not started / starting / being destroyed|Fix the integration code; do not retry|
+|401|Client credentials invalid|The token is expired or invalid at startup (`TokenExpired` / `InvalidToken`), or the sign-in session is completely invalid (`RefreshTokenExpired`)|During startup, obtain a new token and start again; for `RefreshTokenExpired`, log out and guide the Client back to sign-in|
+|403|Broker credential validation failed|`InvalidAppKey` / `InvalidAppSecret`|Verify that appKey and appSecret are correct and match the runtime environment; retrying does not help|
+|500|Server or network error|Account status sync failed (`SyncAccountFailed`), an API request failed (`RequestFailed`), or an internal SDK error occurred (`InternalError`)|You can prompt the Client to retry; do not log out|
+|999xx|Push handling|Not a Whale push, the push service failed to start, or the navigation link is missing|See [LBWhaleAppPushService](#lb-whale-app-push-service)|
 
 ```objective-c
 #pragma mark - LBWhaleAppDelegate
@@ -155,88 +172,92 @@ The `domain` of `NSError` in SDK callbacks is always `@"LBWhaleApp"`. Common err
 ///
 /// When: fired after [LBWhaleApp startWithConfig:] is called and the SDK hits an unrecoverable error during initialization.
 ///          Two sources:
-///          a) Local validation failure — a required config parameter is missing, or the SDK was initialized twice (error.code == 400)
-///          b) Network request failure — token renewal or an API request during startup returned an authentication error (error.code == 401 / 403)
-///             In this case the SDK runs logoutAndDestroy automatically after the callback; Broker App does not need to destroy it manually
+///          a) Local validation failure — a required config parameter is missing, or the SDK was started twice (error.code == 400)
+///          b) Startup-phase request failure — for example, the token is expired or invalid (401), appKey / appSecret validation failed (403),
+///             or account status sync failed (500)
+///             In this case the SDK runs logoutAndDestroy automatically before the callback; Broker App does not need to destroy it manually
 /// Parameters:
-///   - error.domain              : always @"LBWhaleApp"
-///   - error.code                : error code; see the "Error code reference" above
-///   - error.localizedDescription : human-readable error description, for example "appKey is missing, please supply it."
+///   - error.domain                : always LBWhaleAppErrorDomain (@"LBWhaleApp")
+///   - error.code                  : major-branch error code; see the "Error code reference" above
+///   - error.lbWhaleAppErrorReason : the specific reason; see "Error handling"
+///   - error.localizedDescription  : human-readable error description
 /// Handling:
 ///   - code == 400 : an integration problem; check every required LBWhaleAppConfig field, correct it, and start again
-///   - code == 401 / 403 : an authentication problem; the SDK already destroyed itself, so Broker App only needs to guide the Client back to sign-in
+///   - code == 401 : Client credentials are invalid; obtain a new token and start again, or guide the Client back to sign-in
+///   - code == 403 : Broker credential validation failed; verify appKey / appSecret and the runtime environment; retrying does not help
+///   - code == 500 : usually a network error; you can prompt the Client to retry startup; do not log out
 ///   - In every case, log the error and report it to monitoring
 - (void)lbWhaleAppStartFailedWithError:(NSError *)error {
-    NSLog(@"SDK startup failed, code: %ld, msg: %@", (long)error.code, error.localizedDescription);
+    NSLog(@"SDK startup failed, code: %ld, reason: %ld, msg: %@",
+          (long)error.code, (long)error.lbWhaleAppErrorReason, error.localizedDescription);
     [MyErrorTracker trackError:error];
 
-    if (error.code == 400) {
-        // Configuration error: tell the developer to check the parameters
-        NSLog(@"Please check the LBWhaleAppConfig configuration");
-    } else {
-        // Authentication error: the SDK already destroyed itself; guide the Client back to sign-in
-        [self redirectToLoginPage];
+    switch (error.code) {
+        case 400:
+            // Integration problem: tell the developer to check the configuration
+            NSLog(@"Please check the LBWhaleAppConfig configuration");
+            break;
+        case 500:
+            // Network or server error: prompt the Client to retry startup
+            [self showRetryStartAlert];
+            break;
+        default:
+            // Credential error: the SDK already destroyed itself; guide the Client back to sign-in
+            [self redirectToLoginPage];
+            break;
     }
 }
 
 /// 3. Automatic token renewal notification
 ///
 /// When: the SDK detects internally that the token is about to expire or has expired and runs the renewal flow automatically.
-///          After a successful renewal it notifies Broker App through this callback; token validity and subsequent renewal stay managed by WhaleAppSDK.
+///          The token and refreshToken rotate together during renewal; after a successful renewal the SDK notifies Broker App through this callback.
 /// Parameters:
-///   - token : the new token string after renewal (non-empty), provided only so the project can observe the state when it genuinely needs to.
+///   - token        : the new token after renewal (non-empty)
+///   - refreshToken : the new refreshToken after renewal (non-empty)
 /// Handling:
-///   - Broker App does not need to call check token or implement refresh-token renewal itself
-///   - Do not maintain a second token-refresh state alongside WhaleAppSDK
-- (void)lbWhaleAppTokenDidChange:(NSString *)token {
-    NSLog(@"token renewed");
-    // WhaleAppSDK already completed the renewal internally; Broker App normally does not need to handle the new token
+///   - Store both token and refreshToken and pass them in the next time the SDK starts; the SDK does not persist them across launches
+///   - Storing only the token causes the next cold start to fail because the refreshToken has expired
+///   - Do not implement token renewal yourself, and do not maintain a second token-refresh state alongside the SDK
+/// Note: the older lbWhaleAppTokenDidChange: method is deprecated and is called only when this method is not implemented; only one of the two fires
+- (void)lbWhaleAppTokenDidChange:(NSString *)token refreshToken:(NSString *)refreshToken {
+    [self saveToken:token];
+    [self saveRefreshToken:refreshToken];
 }
 
 /// 4. SDK runtime error
 ///
-/// When: fired when the SDK hits an exception during operation after startup has completed (status is LBWhaleAppStatusStarted).
+/// When: fired after startup has completed (status is LBWhaleAppStatusStarted) when the SDK hits an error during operation that Broker App must handle.
 ///          Startup-phase errors do not go through this callback; they go through lbWhaleAppStartFailedWithError:.
-///          Typical sources:
-///          a) A network request returned an authentication error, which the SDK maps uniformly to error.code == 401
-///          b) Automatic token renewal failed and the server returned one of the authentication error codes above
-/// Parameters:
-///   - error.domain              : always @"LBWhaleApp"
-///   - error.code                : error code. Currently every runtime callback error code is 401 (authentication invalidated)
-///   - error.localizedDescription : the error description returned by the server
+///          The SDK absorbs all other errors itself; at runtime only the following three reasons are delivered:
+///          a) LBWhaleAppErrorReasonRefreshTokenExpired (code 401): the sign-in session is completely invalid,
+///             and lbWhaleAppRefreshTokenExpiredWithResolver: also failed to obtain usable credentials
+///          b) LBWhaleAppErrorReasonInvalidAppKey / InvalidAppSecret (code 403): Broker credential validation failed
 /// Handling:
-///   - code == 401 : the Client was signed out by a sign-in from another location. [LBWhaleApp logoutAndDestroy] must be called
-///                   to destroy the SDK, and the Client must be guided back to sign-in
+///   - For all three reasons, call [LBWhaleApp logoutAndDestroy] to destroy the SDK;
+///     for RefreshTokenExpired, also clear the Broker App sign-in state and guide the Client back to sign-in
+///   - Always keep a default fallback branch
 - (void)lbWhaleAppDidRunInError:(NSError *)error {
-    if (error.code == 401) {
-        // Authentication invalidated: destroy the SDK and navigate to the sign-in page
-        [LBWhaleApp logoutAndDestroy];
-        [self redirectToLoginPage];
+    switch (error.lbWhaleAppErrorReason) {
+        case LBWhaleAppErrorReasonRefreshTokenExpired:
+            // Sign-in session completely invalid: log out, clear the Broker App sign-in state, and guide the Client back to sign-in
+            [LBWhaleApp logoutAndDestroy];
+            [self redirectToLoginPage];
+            break;
+        case LBWhaleAppErrorReasonInvalidAppKey:
+        case LBWhaleAppErrorReasonInvalidAppSecret:
+            // Broker credential validation failed; retrying does not help
+            [LBWhaleApp logoutAndDestroy];
+            break;
+        default:
+            break;
     }
 }
 
-/// 5. The SDK asks Broker App to open a URL
-///
-/// When: fired when the SDK needs to open a URL it cannot handle itself. Two scenarios:
-///          a) Broker App opened an SDK page through an SDK API, and that page contains a link the SDK cannot resolve
-///          b) The SDK displayed server-driven content (a banner or announcement, for example), and the target URL after the tap is not in the SDK route table
-/// Parameters:
-///   - openUrl : the complete URL string to open. It may be an HTTP link, a deeplink, or a custom scheme
-/// Handling:
-///   - Open the URL with Broker App's own router
-///   - For an HTTP link, choose either an in-app browser or the external browser
-///   - For an unrecognized URL, log it to help with troubleshooting
-/// Note: if lbWhaleAppSDKCanOpenURL: is implemented, this method is only called after it returns YES
-- (void)lbWhaleAppSDKDidRequestOpenURL:(NSString *)openUrl {
-    NSLog(@"The SDK requests opening URL: %@", openUrl);
-    // Example: hand it to the Broker App router
-    [MyAppRouter openURL:openUrl];
-}
-
-/// 6. The SDK asks Broker App whether it can open a URL
+/// 5. The SDK asks Broker App whether it can open a URL
 ///
 /// When: when the SDK encounters a URL it cannot resolve, it first asks Broker App through this method whether it can handle it.
-///          This method is called before lbWhaleAppSDKDidRequestOpenURL: as a pre-check.
+///          This method is called before LBWhaleAppRouterDelegate's lbWhaleAppSDKDidRequestOpenURL: as a pre-check.
 /// Parameters:
 ///   - url : the URL string to check
 /// Returns:
@@ -250,28 +271,25 @@ The `domain` of `NSError` in SDK callbacks is always `@"LBWhaleApp"`. Common err
     return [MyAppRouter canOpenURL:url];
 }
 
-/// 7. The SDK is about to be destroyed
+/// 6. Fallback for failed automatic renewal
 ///
-/// When: fired when the SDK begins its teardown flow after [LBWhaleApp logoutAndDestroy] is called or a 401 error occurs
-///          internally (SDK resources have not been fully released at this point).
-/// Note:
-///   - Finish any required data or state persistence before the SDK is destroyed. After teardown, pages close immediately and the instance is released right away
-- (void)lbWhaleAppWillDestroy {
-    NSLog(@"The SDK is about to be destroyed");
-    // Persist data and reset state
-    [self storeAndReset];
-}
-
-/// 8. Fallback for failed automatic renewal
-///
-/// Under normal operation the SDK completes token validation and renewal automatically. This fires only when neither token nor refresh_token can be renewed.
-/// The default behavior should return nil to end retrying, after which lbWhaleAppDidRunInError: destroys the SDK and returns Broker App to the logged-out state.
-/// Only return new credentials when the project has explicitly agreed on a separate way for Broker to obtain a completely new Client credential pair.
+/// Under normal operation the SDK completes token validation and renewal automatically. This fires only when the SDK's built-in token refresh fails.
+/// By default, pass empty strings to end retrying, after which lbWhaleAppDidRunInError: destroys the SDK and returns Broker App to the logged-out state.
+/// Pass new credentials only when the project has explicitly agreed on a separate way for Broker to obtain a completely new Client credential pair.
+/// resolveCompleted must be called: when both token and refreshToken are non-empty, the SDK resends the pending requests; otherwise it follows the failure flow.
 - (void)lbWhaleAppRefreshTokenExpiredWithResolver:(void(^)(NSString *token, NSString *refreshToken))resolveCompleted {
-    resolveCompleted(nil, nil);
+    resolveCompleted(@"", @"");
 }
 
-/// 9. Respond to an H5 call into Broker App native capabilities
+/// 7. SDK analytics event callback
+///
+/// When: fired before the SDK writes an analytics event to its local store, so Broker App can feed events into its own data platform.
+/// Note: the callback does not run on the main thread; switch to the main thread yourself before updating UI
+- (void)lbWhaleAppAnalyticsEventWithName:(NSString *)name properties:(NSDictionary *)properties {
+    [MyAnalytics track:name properties:properties];
+}
+
+/// 8. Respond to an H5 call into Broker App native capabilities
 ///
 /// When it fires: an H5 page inside the SDK calls a Broker App native method (for example, generating a share short link)
 ///                through the `lbCallSourceApp` JSBridge. The SDK dispatches on the main thread and only forwards the call:
@@ -301,12 +319,32 @@ The `domain` of `NSError` in SDK callbacks is always `@"LBWhaleApp"`. Common err
     }
     completion([LBWhaleAppSourceAppResult resultWithCode:1 message:@"invalid api" data:nil]);
 }
+
+#pragma mark - LBWhaleAppRouterDelegate
+
+/// The SDK asks Broker App to open a URL
+///
+/// When: fired when the SDK needs to open a URL it cannot handle itself. Two scenarios:
+///          a) Broker App opened an SDK page through an SDK API, and that page contains a link the SDK cannot resolve
+///          b) The SDK displayed server-driven content (a banner or announcement, for example), and the target URL after the tap is not in the SDK route table
+/// Parameters:
+///   - openUrl : the complete URL string to open. It may be an HTTP link, a deeplink, or a custom scheme
+/// Handling:
+///   - Open the URL with Broker App's own router
+///   - For an HTTP link, choose either an in-app browser or the external browser
+///   - For an unrecognized URL, log it to help with troubleshooting
+/// Note: if lbWhaleAppSDKCanOpenURL: is implemented, this method is only called after it returns YES
+- (void)lbWhaleAppSDKDidRequestOpenURL:(NSString *)openUrl {
+    NSLog(@"The SDK requests opening URL: %@", openUrl);
+    // Example: hand it to the Broker App router
+    [MyAppRouter openURL:openUrl];
+}
 ```
 
 Validate the scheme, domain, and route allowlist for any URL forwarded through `lbWhaleAppSDKDidRequestOpenURL:` before opening it. Calls forwarded through `lbWhaleAppRequestSourceAppAPI:` are equally unchecked by the SDK: validate `request.sourceURL` and keep `request.methodName` on an allowlist before dispatching.
 
 <Note>
-`lbWhaleAppRefreshTokenExpiredWithResolver:` is a fallback extension point for a very rare failure case, not Broker App's regular token-refresh entry point. It waits 30 seconds by default, which can be adjusted with `LBAPPSDKConfigKeyRefreshTokenResolverTimeout`.
+`lbWhaleAppRefreshTokenExpiredWithResolver:` is a fallback extension point for a very rare failure case, not Broker App's regular token-refresh entry point. It waits 30 seconds by default, which can be adjusted with the dictionary key `LBAPPSDKConfigCallbackTimeoutKey` or the model property `LBWhaleAppExtraConfig.callBacktimeOut`.
 </Note>
 
 ### Observe SDK page lifecycle (optional) {/* observe-sdk-page-lifecycle */}
@@ -390,8 +428,6 @@ Call this when the Client signs out or authentication becomes unrecoverable; it 
 [LBWhaleApp logoutAndDestroy];
 ```
 
-The configuration class also declares `-[LBWhaleAppConfig logout]`, which clears the current credentials without destroying the SDK. The source integration does not define a complete account-switch sequence, so use that method only after Whale confirms the SDK version and call order applicable to the project.
-
 ### Support landscape pages {/* landscape-support */}
 
 Read the screen orientation the current SDK page requires.
@@ -412,6 +448,106 @@ So SDK pages can render correctly in landscape, Broker App must implement the fo
     return UIInterfaceOrientationMaskPortrait;
 }
 ```
+
+### Status bar on landscape pages {/* landscape-status-bar */}
+
+You need to handle this only when Broker App's `Info.plist` sets `UIViewControllerBasedStatusBarAppearance = NO` (Broker App manages the status bar through the global `UIApplication` API). In this mode, the system ignores `prefersStatusBarHidden` on SDK landscape pages (such as landscape candlestick charts and landscape H5 pages), so the status bar overlaps the landscape content.
+
+The SDK does not change Broker App's global status bar directly. Instead, it reports changes in its need to hide the status bar through an optional `LBWhaleAppUIDelegate` method, and Broker App applies them:
+
+```objective-c
+/// required = YES: an SDK landscape page needs the status bar hidden
+/// required = NO : the SDK has released the request (the landscape page exited, was covered by a portrait page, or the SDK was destroyed); Broker App restores the status bar with its own logic
+/// Every YES is followed by exactly one NO; the callback fires only when the state flips, on the main thread
+- (void)lbWhaleAppStatusBarHiddenRequirementDidChange:(BOOL)required {
+    [[UIApplication sharedApplication] setStatusBarHidden:required withAnimation:UIStatusBarAnimationNone];
+}
+```
+
+If Broker App shows the status bar again in several places (such as a base view controller or an H5 bridge), read `LBWhaleApp.statusBarHiddenRequired` before showing it, and keep it hidden when the value is `YES`. This prevents the status bar from reappearing while an SDK landscape page is displayed.
+
+When `UIViewControllerBasedStatusBarAppearance` is `YES` or not set, no handling is needed: the callback never fires and `statusBarHiddenRequired` is always `NO`.
+
+### Share {/* share */}
+
+The SDK lets Broker App configure share platforms. When the Client starts a share inside the SDK, the SDK wraps the content in an `LBWhaleAppShareInfoModel` and passes it to Broker App through the selected platform's `shareEvent` callback. Broker App then calls the third-party SDK to complete the share.
+
+#### Configure share platforms {/* configure-share-platforms */}
+
+Register share platforms through `LBWhaleAppExtraConfig.sharePlatforms`; the SDK displays them in array order. With dictionary configuration, the matching key is `LBAPPSDKConfigKeySharePlatforms`.
+
+```objective-c
+LBWhaleAppSharePlatform *wechat = [LBWhaleAppSharePlatform
+    modelWithPlatformName:[[LBWhaleAppConfigMultilingual alloc] initWithEn:@"WeChat" zhCN:@"微信" zhHK:@"微信"]
+    platformIconImage:[LBWhaleAppConfigThemeIcon themeIconWithLight:[UIImage imageNamed:@"wechat_light"]
+                                                               dark:[UIImage imageNamed:@"wechat_dark"]]
+    availableShareTypes:LBWhaleSDKShareTypeImage | LBWhaleSDKShareTypeWebPage
+    shareEvent:^(LBWhaleAppShareInfoModel *content) {
+        // Broker App calls the WeChat SDK to complete the share
+        [self shareToWeChatWithContent:content];
+    }];
+
+LBWhaleAppSharePlatform *instagram = [LBWhaleAppSharePlatform
+    modelWithPlatformName:[[LBWhaleAppConfigMultilingual alloc] initWithEn:@"Instagram" zhCN:@"Instagram" zhHK:@"Instagram"]
+    platformIconImage:[LBWhaleAppConfigThemeIcon themeIconWithLight:[UIImage imageNamed:@"instagram"] dark:nil]
+    availableShareTypes:LBWhaleSDKShareTypeImage
+    shareEvent:^(LBWhaleAppShareInfoModel *content) {
+        [self shareToInstagramWithContent:content];
+    }];
+
+LBWhaleAppExtraConfig *extraConfig = [[LBWhaleAppExtraConfig alloc] init];
+extraConfig.sharePlatforms = @[wechat, instagram];
+```
+
+Supply light and dark icons through `LBWhaleAppConfigThemeIcon`; when no dark icon is set, the SDK falls back to the light icon. Use square images of 120 × 120 px (40 × 40 pt @3x).
+
+#### Share types and platform filtering {/* share-type-filtering */}
+
+`availableShareTypes` declares the content types a platform supports and can be combined with bitwise OR:
+
+- `LBWhaleSDKShareTypeImage`: images only, such as Instagram.
+- `LBWhaleSDKShareTypeWebPage`: web links only, such as X/Twitter.
+- `LBWhaleSDKShareTypeImage | LBWhaleSDKShareTypeWebPage`: both images and web links, such as WeChat.
+
+The SDK filters by the current share type and shows only the platforms that declare support for it:
+
+| Share entry point | How the share type is determined |
+| --- | --- |
+| Share panel with a link / image switch (such as stock details or market screenshots) | Follows the type the Client currently selects |
+| Image card share entry point (such as P&L posters or position sharing) | Always image |
+| Link share panel without a switch (such as community posts, news, or announcements) | Based on whether the shared content has a link |
+
+Platforms that declare both types appear for either share type; platforms that declare only one type appear only for that type.
+
+#### Share content model {/* share-info-model */}
+
+`LBWhaleAppShareInfoModel` distinguishes the two share types by whether `webPageURL` is empty:
+
+- `webPageURL` is not empty: a web link share. `title` and `desc` describe the web page, and `image` or `imageUrl` is the page thumbnail. Typical scenarios are sharing community posts and stock detail pages.
+- `webPageURL` is empty: an image-only share, usually carrying only `image` or `imageUrl`. Typical scenarios are sharing P&L analysis posters and stock market screenshots.
+
+`image` and `imageUrl` represent the same image. Use `image` first; when `image` is empty, Broker App downloads `imageUrl`.
+
+```objective-c
+@interface LBWhaleAppShareInfoModel : NSObject
+
+/// Share title. The page title for a web share; usually empty for an image-only share
+@property (nonatomic, copy, readonly) NSString *title;
+/// Share summary. The page description for a web share; usually empty for an image-only share
+@property (nonatomic, copy, readonly) NSString *desc;
+/// Local image object. The main content for an image-only share; the page thumbnail for a web share
+@property (nonatomic, strong, readonly) UIImage *image;
+/// Remote image URL (HTTP), used when image is empty; Broker App downloads it itself
+@property (nonatomic, strong, readonly) NSString *imageUrl;
+/// Target web page link. Non-empty means a web link share; empty means an image-only share
+@property (nonatomic, copy, readonly) NSString *webPageURL;
+
+@end
+```
+
+<Note>
+Broker App must integrate the relevant third-party share SDKs itself and configure the required URL schemes in `Info.plist`.
+</Note>
 
 ## Message push {/* message-push */}
 
@@ -624,10 +760,28 @@ NSError *error = [LBWhaleApp.pushService handleNotificationClickWithInfo:customR
 }];
 if (!error) {
     // The SDK handled the notification response
+} else if (error.code == NotificationErrorMissingPushLink) {
+    // A Whale push without a navigation link; ignore it or report it to monitoring
 } else {
     // Handle the error or let Broker App handle the notification
 }
 ```
+
+`NotificationErrorMissingPushLink` means the message is a Whale push but its navigation link is empty; for the Client, tapping the notification does not navigate anywhere.
+
+### Refresh the unread message count {/* refresh-unread-message-count */}
+
+The unread badge on the message center in the top-right corner of the SDK home page refreshes automatically when the App returns to the foreground, when the Client signs in, when the network recovers, and when Broker App hands a Whale push to the SDK (`handleSystemDelegateUserNotificationCenter:willPresentNotification:` or `sdkShowTipWithNotificationInfo:routerHandler:` returns `nil`).
+
+If the App receives a Whale push in the foreground (which you can check with `checkIsLBNotificationWithUserInfo:`) but does not pass it to those methods, for example because Broker App displays it itself, the SDK cannot detect the new message and the badge does not update. In that case, call:
+
+```objective-c
+[LBWhaleApp.pushService refreshUnreadMessageCount];
+```
+
+- It has no return value and no callback, and can be called from any thread.
+- Calling it before the SDK has started does nothing.
+- Consecutive calls within a short period are merged and do not produce duplicate requests.
 
 ## API reference {/* api-reference */}
 
@@ -643,10 +797,12 @@ The SDK's main entry-point class, providing startup, logout, page routing, and o
 | `pushService` | Shared `LBWhaleAppPushService` instance |
 | `config` | Current startup configuration |
 | `sdkStatus` | `NotStarted`, `Starting`, `Started`, or `IsDestroying` |
+| `isStarted` | Whether startup has completed; equivalent to `sdkStatus == LBWhaleAppStatusStarted` |
 | `startWithConfig:` | Start the SDK asynchronously |
 | `logoutAndDestroy` | Log out and release SDK resources |
 | `pushURL:...` / `presentURL:...` | Open an SDK page, optionally with parameters, transition animation, and a completion callback |
 | `requiredAppInterfaceOrientationMask` | Orientation required by the current SDK page; returns `0` outside SDK pages |
+| `statusBarHiddenRequired` | Whether the SDK currently requires Broker App to hide the status bar; see [Status bar on landscape pages](#landscape-status-bar) |
 
 ```objective-c
 /// SDK runtime status
@@ -667,6 +823,8 @@ typedef enum : NSUInteger {
 @property (nonatomic, strong, readonly, class) LBWhaleAppConfig *config;
 /// The SDK's current runtime status
 @property (nonatomic, assign, readonly, class) LBWhaleAppStatus sdkStatus;
+/// Whether the SDK has finished starting; equivalent to sdkStatus == LBWhaleAppStatusStarted
+@property (nonatomic, assign, readonly, class) BOOL isStarted;
 
 /// Pass in the configuration and start the SDK
 + (void)startWithConfig:(LBWhaleAppConfig *)config;
@@ -707,6 +865,10 @@ typedef enum : NSUInteger {
 /// The UIInterfaceOrientationMask the SDK requires
 + (NSUInteger)requiredAppInterfaceOrientationMask;
 
+/// Whether the SDK currently requires Broker App to hide the status bar
+/// Can be YES only when Info.plist sets UIViewControllerBasedStatusBarAppearance = NO; otherwise it is always NO
+@property (class, nonatomic, assign, readonly) BOOL statusBarHiddenRequired;
+
 @end
 ```
 
@@ -717,11 +879,12 @@ The SDK startup configuration, containing identity credentials, UI options, and 
 ```objective-c
 @interface LBWhaleAppConfig : NSObject
 
-/// Initialize the SDK configuration
+/// Initialize with a model (recommended)
 /// - appKey / appSecret / appId / defaultAccountChannel / webDomainPrefix — supplied by Whale
-/// - token / refreshToken — Client identity credentials generated by Whale's server; after the SDK renews them automatically at runtime, the new token arrives through the delegate
-/// - delegate — the SDK event-callback delegate; may be nil
-/// - extraCustomConfig — optional advanced configuration; see the "Custom parameters" section
+/// - token / refreshToken — Client identity credentials generated by Whale's server; the SDK renews and rotates them together at runtime,
+///   and returns the latest credentials through the delegate. Broker App must store them for the next launch
+/// - delegate — the SDK event-callback delegate, conforming to both LBWhaleAppDelegate and LBWhaleAppRouterDelegate; may be nil
+/// - extraConfigModel — optional advanced configuration; see "LBWhaleAppExtraConfig"
 - (instancetype)initAppKey:(NSString *)appKey
                   appSecret:(NSString *)appSecret
                       appId:(NSString *)appId
@@ -730,8 +893,24 @@ The SDK startup configuration, containing identity credentials, UI options, and 
             webDomainPrefix:(NSString *)webDomainPrefix
                       token:(NSString *)token
                refreshToken:(NSString *)refreshToken
-                   delegate:(nullable id<LBWhaleAppDelegate>)delegate
+                   delegate:(nullable id<LBWhaleAppDelegate, LBWhaleAppRouterDelegate>)delegate
+           extraConfigModel:(nullable LBWhaleAppExtraConfig *)extraConfigModel;
+
+/// Initialize with a dictionary (compatible with earlier integrations)
+/// - extraCustomConfig — optional advanced configuration; see "Custom parameters"
+- (instancetype)initAppKey:(NSString *)appKey
+                  appSecret:(NSString *)appSecret
+                      appId:(NSString *)appId
+                    appName:(LBWhaleAppConfigMultilingual *)appName
+      defaultAccountChannel:(NSString *)defaultAccountChannel
+            webDomainPrefix:(NSString *)webDomainPrefix
+                      token:(NSString *)token
+               refreshToken:(NSString *)refreshToken
+                   delegate:(nullable id<LBWhaleAppDelegate, LBWhaleAppRouterDelegate>)delegate
           extraCustomConfig:(nullable NSDictionary *)extraCustomConfig;
+
+/// Each of the two methods above has an overload with a trailing env: parameter that specifies the runtime environment; it cannot be changed afterward
+/// initAppKey:...extraConfigModel:env: / initAppKey:...extraCustomConfig:env:
 
 /// app key, supplied by Whale
 @property (nonatomic, copy, readonly) NSString *appKey;
@@ -750,7 +929,7 @@ The SDK startup configuration, containing identity credentials, UI options, and 
 /// Client identity refresh token, generated dynamically and supplied by Whale's server
 @property (nonatomic, copy, readonly) NSString *refreshToken;
 /// SDK event-callback delegate
-@property (nonatomic, weak, readonly, nullable) id<LBWhaleAppDelegate> delegate;
+@property (nonatomic, weak, readonly, nullable) id<LBWhaleAppDelegate, LBWhaleAppRouterDelegate> delegate;
 /// SDK page enter and exit callback delegate
 @property (nonatomic, weak, nullable) id<LBWhaleAppUIDelegate> sdkUIDelegate;
 /// Additional custom configuration; see "Custom parameters" for the available keys
@@ -762,8 +941,94 @@ The SDK startup configuration, containing identity credentials, UI options, and 
 @property (nonatomic, assign) LBWhaleAppConfigLanguage language;
 /// Price up/down color configuration (managed internally by the SDK by default)
 @property (nonatomic, assign) LBWhaleAppConfigPriceColor priceColorType;
-/// Runtime environment; defaults to production and normally does not need changing
-@property (nonatomic, assign) LBWhaleAppConfigEnv env;
+/// Runtime environment; defaults to production. Read-only; can be set only at initialization through a method with env:
+@property (nonatomic, assign, readonly) LBWhaleAppConfigEnv env;
+
+@end
+```
+
+### LBWhaleAppExtraConfig {/* lb-whale-app-extra-config */}
+
+Optional advanced configuration in model form, passed in through `initAppKey:...extraConfigModel:`. It is equivalent to the dictionary-based `extraCustomConfig:` but type-safe; use only one of the two. Every field is optional, and the SDK uses its defaults for any field left unset.
+
+```objective-c
+@interface LBWhaleAppExtraConfig : NSObject
+
+/// Custom device ID (generated by the SDK when not set)
+@property (nonatomic, copy, nullable) NSString *deviceId;
+/// Custom cache directory; defaults to {NSLibraryDirectory}/LBWhaleApp
+@property (nonatomic, copy, nullable) NSString *fileDirectory;
+/// Monospaced font (regular)
+@property (nonatomic, strong, nullable) UIFontDescriptor *monospaced;
+/// Monospaced font (bold)
+@property (nonatomic, strong, nullable) UIFontDescriptor *monospacedBold;
+/// Pixel font, used for prices, price changes, and other numeric content
+@property (nonatomic, strong, nullable) UIFontDescriptor *crypto;
+/// Share platform list, displayed in array order; see "Share"
+@property (nonatomic, strong, nullable) NSArray<LBWhaleAppSharePlatform *> *sharePlatforms;
+/// Disable the SDK DEBUG egg (not disabled by default)
+@property (nonatomic, assign) BOOL disableDebugEgg;
+/// Disable IDFA access and the ATT prompt (not disabled by default)
+@property (nonatomic, assign) BOOL disableIDFA;
+/// Timeout (seconds) the SDK waits for Broker App callbacks; the token-refresh fallback callback defaults to 30 seconds
+@property (nonatomic, strong, nullable) NSNumber *callBacktimeOut;
+/// Custom push-tip colors; the keys are the same as the color keys in "Custom parameters"
+@property (nonatomic, strong, nullable) NSDictionary<LBAPPSDKColorConfig, NSDictionary<LBAPPSDKColorConfig, NSString *> *> *customColors;
+
+@end
+```
+
+```objective-c
+LBWhaleAppExtraConfig *extraConfig = [[LBWhaleAppExtraConfig alloc] init];
+extraConfig.disableDebugEgg = YES;
+extraConfig.crypto = [[UIFontDescriptor alloc] fontDescriptorWithName:@"YourCustomFont-Crypto" size:0];
+extraConfig.customColors = @{
+    LBAPPSDKConfigKeyColor: @{
+        LBAPPSDKConfigKeyPushTipView: @{
+            LBAPPSDKConfigKeyPTVOrderCompleted: @{
+                LBAPPSDKConfigKeyColorLight: @"#777C7D",
+                LBAPPSDKConfigKeyColorDark: @"#2A3233"
+            }
+        }
+    }
+};
+extraConfig.sharePlatforms = @[wechat];
+```
+
+### LBWhaleAppSharePlatform {/* lb-whale-app-share-platform */}
+
+Share platform configuration. It describes a share channel's name, icon, supported content types, and share callback. For usage, see [Share](#share).
+
+```objective-c
+/// Share event callback; Broker App runs the actual share logic
+typedef void(^LBWhaleAppShareEventBlock)(LBWhaleAppShareInfoModel * __nonnull shareInfo);
+
+@interface LBWhaleAppConfigThemeIcon : NSObject
+
+/// Light mode icon
+@property (nonatomic, strong) UIImage *iconImageLight;
+/// Dark mode icon; falls back to iconImageLight when not set
+@property (nonatomic, strong) UIImage *iconImageDark;
+
++ (instancetype)themeIconWithLight:(UIImage *)iconImageLight dark:(UIImage *_Nullable)iconImageDark;
+
+@end
+
+@interface LBWhaleAppSharePlatform : NSObject
+
+/// Platform name (multilingual); the SDK displays it in the current language
+@property (nonatomic, strong, readonly) LBWhaleAppConfigMultilingual *platformName;
+/// Platform icon (light and dark)
+@property (nonatomic, strong, readonly) LBWhaleAppConfigThemeIcon *platformIconImage;
+/// Share content types the platform supports; can be combined with bitwise OR
+@property (nonatomic, assign, readonly) LBWhaleSDKShareType availableShareTypes;
+/// Share event callback, fired when the Client selects this platform inside the SDK
+@property (nonatomic, copy, readonly) LBWhaleAppShareEventBlock shareEvent;
+
++ (instancetype)modelWithPlatformName:(LBWhaleAppConfigMultilingual *)platformName
+                    platformIconImage:(LBWhaleAppConfigThemeIcon *)platformIconImage
+                  availableShareTypes:(LBWhaleSDKShareType)availableShareTypes
+                           shareEvent:(LBWhaleAppShareEventBlock)shareEvent;
 
 @end
 ```
@@ -778,7 +1043,8 @@ Pass custom parameters to configure the custom settings dynamically. `extraCusto
 | `LBAPPSDKConfigDebugEggDisable` | `NSNumber` boolean | Disable the system debug panel |
 | `LBAPPSDKConfigKeyDeviceId` | `NSString` | Supply a project-defined device identifier |
 | `LBAPPSDKConfigKeyFileDirectory` | `NSString` | Override the SDK cache directory |
-| `LBAPPSDKConfigKeyRefreshTokenResolverTimeout` | `NSNumber` seconds | Adjust the timeout of the token-renewal fallback callback |
+| `LBAPPSDKConfigCallbackTimeoutKey` | `NSNumber` seconds | Timeout the SDK waits for Broker App asynchronous callbacks; the token-renewal fallback callback defaults to 30 seconds |
+| `LBAPPSDKConfigKeySharePlatforms` | Array of `LBWhaleAppSharePlatform` | Share platform list; see [Share](#share) |
 | `LBAPPSDKConfigKeyColor` | nested dictionary | Customize the supported push-tip colors |
 | `LBAPPSDKConfigKeyFontCrypto` | `UIFontDescriptor` | Replace the market-data digit font |
 | `LBAPPSDKConfigKeyFontMonospaced` | `UIFontDescriptor` | Replace the regular monospaced font |
@@ -849,8 +1115,10 @@ Light and dark color values use `LBAPPSDKConfigKeyColorLight` and `LBAPPSDKConfi
     LBAPPSDKConfigKeyDeviceId: @"CUSTOM DEVICEID STRING",
     // Custom cache directory; defaults to {NSLibraryDirectory}/LBWhaleApp when not specified
     LBAPPSDKConfigKeyFileDirectory: @"CUSTOM FILE DIRECTORY",
-    // Timeout of the token-refresh fallback callback, in seconds; defaults to 30
-    LBAPPSDKConfigKeyRefreshTokenResolverTimeout: @30,
+    // Timeout the SDK waits for Broker App asynchronous callbacks, in seconds; the token-refresh fallback callback defaults to 30
+    LBAPPSDKConfigCallbackTimeoutKey: @30,
+    // Share platform list; see "Share"
+    LBAPPSDKConfigKeySharePlatforms: @[wechat],
     // Custom font configuration
     LBAPPSDKConfigKeyFontCrypto: [[UIFontDescriptor alloc] fontDescriptorWithName:@"YourCustomFont-Crypto" size:0],
     LBAPPSDKConfigKeyFontMonospaced: [[UIFontDescriptor alloc] fontDescriptorWithName:@"YourCustomFont-Monospaced" size:0],
@@ -860,7 +1128,7 @@ Light and dark color values use `LBAPPSDKConfigKeyColorLight` and `LBAPPSDKConfi
 
 ### Custom font configuration {/* custom-font-configuration */}
 
-The SDK supports custom font configuration, allowing Broker App to replace the SDK's embedded fonts. Configuring the font mapping in `extraCustomConfig` replaces the fonts the SDK uses with custom ones.
+The SDK supports custom font configuration, allowing Broker App to replace the SDK's embedded fonts. Configuring the font mapping in `extraCustomConfig` replaces the fonts the SDK uses with custom ones. With the model form, set `monospaced`, `monospacedBold`, and `crypto` on `LBWhaleAppExtraConfig` instead.
 
 #### Configuration method {/* configuration-method */}
 
@@ -911,7 +1179,7 @@ LBWhaleAppConfig *config = [[LBWhaleAppConfig alloc] initAppKey:@"YOUR_APP_KEY"
 
 ### LBWhaleAppConfigMultilingual {/* lb-whale-app-config-multilingual */}
 
-Multilingual text configuration class for the App name.
+Multilingual text configuration class, used for the App name, share platform names, and similar text. English is required; when the current language has no matching text, the SDK falls back to English.
 
 ```objective-c
 @interface LBWhaleAppConfigMultilingual : NSObject
@@ -919,8 +1187,6 @@ Multilingual text configuration class for the App name.
 @property (nonatomic, copy, readonly) NSString *en;
 @property (nonatomic, copy, readonly, nullable) NSString *zhCN;
 @property (nonatomic, copy, readonly, nullable) NSString *zhHK;
-/// Returns the text matching the current language
-@property (nonatomic, readonly) NSString *currentLanguageText;
 
 - (instancetype)initWithEn:(NSString *)en
                       zhCN:(nullable NSString *)zhCN
@@ -974,7 +1240,18 @@ typedef NS_ENUM(NSInteger, LBWhaleAppConfigEnv) {
 };
 ```
 
-Do not change `config.env` unless the Whale project team explicitly supplies non-production environment configuration.
+Do not use an initializer with the `env:` parameter to specify the runtime environment unless the Whale project team explicitly supplies non-production environment configuration.
+
+### LBWhaleSDKShareType - share content type {/* share-type */}
+
+```objective-c
+/// Share content type; can be combined with bitwise OR
+typedef NS_ENUM(NSInteger, LBWhaleSDKShareType) {
+    LBWhaleSDKShareTypeUnknown = 0,       ///< Unknown type
+    LBWhaleSDKShareTypeImage   = 1,       ///< Image
+    LBWhaleSDKShareTypeWebPage = 1 << 1   ///< Web link
+};
+```
 
 ### Delegate protocols {/* delegate-protocols */}
 
@@ -987,12 +1264,17 @@ The SDK event-callback delegate.
 
 @optional
 
-/// Notification callback after the SDK renews the token automatically; renewal and validity stay managed internally by WhaleAppSDK
-/// - Parameter token: the new token after renewal; Broker App normally does not need to store it or keep refreshing
-- (void)lbWhaleAppTokenDidChange:(nonnull NSString *)token;
+/// Callback after the SDK refreshes the token automatically; token and refreshToken rotate together, and both must be stored for the next launch
+/// Once this method is implemented, the older lbWhaleAppTokenDidChange: is no longer called
+- (void)lbWhaleAppTokenDidChange:(nonnull NSString *)token refreshToken:(nonnull NSString *)refreshToken;
 
-/// The SDK raised an error at runtime
-/// - Parameter error: the error information
+/// Deprecated: does not return the rotated refreshToken; use lbWhaleAppTokenDidChange:refreshToken: instead
+/// Called only when the new method is not implemented; only one of the two fires
+- (void)lbWhaleAppTokenDidChange:(nonnull NSString *)token
+    DEPRECATED_MSG_ATTRIBUTE("请改用 lbWhaleAppTokenDidChange:refreshToken:，并同时保存 refreshToken");
+
+/// Runtime error callback after the SDK has started; delivers only errors Broker App must handle
+/// Only the RefreshTokenExpired, InvalidAppKey, and InvalidAppSecret reasons are delivered; distinguish them with error.lbWhaleAppErrorReason
 - (void)lbWhaleAppDidRunInError:(nonnull NSError *)error;
 
 /// The SDK failed to start
@@ -1002,24 +1284,18 @@ The SDK event-callback delegate.
 /// The SDK started successfully
 - (void)lbWhaleAppDidFinishLaunching;
 
-/// The SDK asks Broker App to open a URL it cannot handle itself (covers both Broker App using the SDK to open an SDK page and the SDK opening a server-configured URL internally)
-/// - Parameter openUrl: the URL link
-- (void)lbWhaleAppSDKDidRequestOpenURL:(NSString *)openUrl;
-
 /// The SDK asks Broker App whether it supports opening a URL
 /// Fired when the SDK cannot resolve the URL; Broker App can return YES here to take over the subsequent open action
 /// - Parameter url: the URL to check
 /// - Returns: whether Broker App supports opening this URL
-- (BOOL)lbWhaleAppSDKCanOpenURL:(NSString *)url;
-
-/// The SDK is about to be destroyed
-- (void)lbWhaleAppWillDestroy;
+- (BOOL)lbWhaleAppSDKCanOpenURL:(nonnull NSString *)url;
 
 /// Fallback callback after the SDK's built-in token refresh fails; resolveCompleted must be called before the timeout
-- (void)lbWhaleAppRefreshTokenExpiredWithResolver:(void(^)(NSString *token, NSString *refreshToken))resolveCompleted;
+/// When both token and refreshToken are non-empty, the SDK resends the pending requests; otherwise it follows the failure flow
+- (void)lbWhaleAppRefreshTokenExpiredWithResolver:(void(^ _Nonnull)(NSString *_Nonnull token, NSString *_Nonnull refreshToken))resolveCompleted;
 
-/// SDK analytics event callback; Broker App can feed it into its own analytics system
-- (void)lbWhaleAppAnalyticsEventWithName:(NSString *)name properties:(NSDictionary *)properties;
+/// SDK analytics event callback; Broker App can feed it into its own analytics system. The callback does not run on the main thread
+- (void)lbWhaleAppAnalyticsEventWithName:(NSString *_Nonnull)name properties:(NSDictionary *_Nonnull)properties;
 
 /// H5 requests a Broker App native capability through the SDK (H5-side JSBridge: lbCallSourceApp)
 /// The SDK dispatches on the main thread; completion may be called from any thread but exactly once,
@@ -1031,18 +1307,40 @@ The SDK event-callback delegate.
 @end
 ```
 
+### LBWhaleAppRouterDelegate {/* lb-whale-app-router-delegate */}
+
+The SDK routing-event callback delegate. The same object implements it together with `LBWhaleAppDelegate`, and it is passed in when initializing `LBWhaleAppConfig`.
+
+```objective-c
+@protocol LBWhaleAppRouterDelegate <NSObject>
+
+@optional
+
+/// The SDK asks Broker App to open a URL it cannot handle itself (covers both Broker App using the SDK to open an SDK page and the SDK opening a server-configured URL internally)
+/// - Parameter openUrl: the URL link
+- (void)lbWhaleAppSDKDidRequestOpenURL:(nonnull NSString *)openUrl;
+
+@end
+```
+
 ### LBWhaleAppUIDelegate {/* lb-whale-app-ui-delegate */}
 
-SDK page enter and exit callbacks. Both methods fire on the main thread.
+SDK UI lifecycle callbacks, set through `LBWhaleAppConfig.sdkUIDelegate`. Every method is optional and fires on the main thread.
 
 ```objective-c
 @protocol LBWhaleAppUIDelegate <NSObject>
+
+@optional
 
 /// Fired when the first SDK page opens
 - (void)lbWhaleAppEnterSdkPage;
 
 /// Fired when the last SDK page closes
 - (void)lbWhaleAppExitSdkPage;
+
+/// Fired when the SDK's need to hide the status bar changes; called only when UIViewControllerBasedStatusBarAppearance = NO
+/// See "Status bar on landscape pages"
+- (void)lbWhaleAppStatusBarHiddenRequirementDidChange:(BOOL)required;
 
 @end
 ```
@@ -1058,11 +1356,14 @@ The push-service class. No manual initialization is required; obtain the instanc
 /// - NotificationErrorNotStarted: error code raised when the SDK has not started
 /// - NotificationErrorNonSDK: error code raised when the SDK cannot handle the notification type
 /// - NotificationErrorPushStartFailed: error code raised when the SDK's notification push fails to start
+/// - NotificationErrorMissingPushLink: error code raised when a Whale push has an empty navigation link in the message body
 ///
+/// A push-handling method that returns nil has accepted the notification; Broker App does not need to handle it further
 typedef enum : NSInteger {
     NotificationErrorNotStarted    = 99990,  ///< The SDK has not started
     NotificationErrorNonSDK,                 ///< A notification type the SDK cannot handle
     NotificationErrorPushStartFailed,        ///< The push service failed to start (returned only by startWithKey:andSecret:andCompleted:)
+    NotificationErrorMissingPushLink,        ///< A Whale push without a navigation link (returned only by the click-handling methods)
 } LBWhaleNotificationHandlingErrorCode;
 
 @interface LBWhaleAppPushService : NSObject
@@ -1100,6 +1401,9 @@ typedef enum : NSInteger {
 - (NSError *_Nullable)handleSystemDelegateUserNotificationCenter:(UNUserNotificationCenter *)center
                                  didReceiveNotificationResponse:(UNNotificationResponse *)response;
 
+/// Refresh the message center unread badge; no return value and no callback, callable from any thread, and a no-op before the SDK has started
+- (void)refreshUnreadMessageCount;
+
 /// Custom push handling (using the server message dictionary)
 - (NSError *_Nullable)sdkShowTipWithNotificationInfo:(NSDictionary *)notification
                                        routerHandler:(void (^_Nullable)(NSString *routerUrl))routerHandler;
@@ -1108,6 +1412,61 @@ typedef enum : NSInteger {
 
 @end
 ```
+
+### Error handling {/* error-handling */}
+
+Every `NSError` the SDK produces has the `domain` `LBWhaleAppErrorDomain` (value `@"LBWhaleApp"`) and uses a two-level structure:
+
+- `error.code` tells you which major branch to take. Its value is `400`, `401`, `403`, `500`, or `999xx`.
+- `error.lbWhaleAppErrorReason` gives the specific reason, for finer handling.
+
+Branching on `error.code` alone always works; read the reason only when you need finer handling. When you branch on the reason, always keep a fallback branch.
+
+```objective-c
+typedef NS_ENUM(NSInteger, LBWhaleAppErrorReason) {
+    /// No specific reason attached; the error may come from an earlier SDK version, or was not produced by the SDK (for example, a page routing failure)
+    LBWhaleAppErrorReasonUnknown = 0,
+
+    // Integration and call problems (code 400) — fix the integration code instead of retrying
+    LBWhaleAppErrorReasonInvalidConfig    = 1001,  ///< A required configuration field is missing; the field name is in LBWhaleAppErrorFieldKey
+    LBWhaleAppErrorReasonAlreadyStarted   = 1002,  ///< startWithConfig: was called more than once
+    LBWhaleAppErrorReasonNotInitialized   = 1003,  ///< The SDK has not started; check LBWhaleApp.isStarted before calling
+    LBWhaleAppErrorReasonStarting         = 1004,  ///< The SDK is starting; retry after lbWhaleAppDidFinishLaunching
+    LBWhaleAppErrorReasonDestroying       = 1005,  ///< The SDK is being destroyed
+
+    // Broker credentials (code 403) — retrying does not help
+    LBWhaleAppErrorReasonInvalidAppKey    = 2001,  ///< appKey validation failed; check that it is correct and matches the runtime environment
+    LBWhaleAppErrorReasonInvalidAppSecret = 2002,  ///< appSecret validation failed; check that it is correct and matches the runtime environment
+
+    // Client credentials (code 401)
+    LBWhaleAppErrorReasonTokenExpired        = 3001,  ///< The token passed at startup has expired; start again with a new token
+    LBWhaleAppErrorReasonInvalidToken        = 3002,  ///< The token passed at startup is invalid; start again with a new token
+    LBWhaleAppErrorReasonRefreshTokenExpired = 3003,  ///< The sign-in session is completely invalid; log out and sign in again
+
+    // Server / network (code 500)
+    LBWhaleAppErrorReasonSyncAccountFailed = 4001,  ///< Account status sync failed, usually a network error; retry, do not log out
+    LBWhaleAppErrorReasonRequestFailed     = 4002,  ///< An API request failed; retry
+    LBWhaleAppErrorReasonInternalError     = 4003,  ///< Internal SDK error; report it to Whale together with NSUnderlyingErrorKey
+
+    // Push handling (code 999xx)
+    LBWhaleAppErrorReasonUnrecognizedPushMessage = 5001,  ///< Not a Whale push; a normal branch that Broker App handles itself
+    LBWhaleAppErrorReasonPushServiceStartFailed  = 5002,  ///< The push service failed to start
+    LBWhaleAppErrorReasonMissingPushLink         = 5003,  ///< A Whale push without a navigation link
+};
+
+@interface NSError (LBWhaleApp)
+/// Reads the specific error reason; returns LBWhaleAppErrorReasonUnknown for non-SDK errors or when no reason is attached
+@property (nonatomic, assign, readonly) LBWhaleAppErrorReason lbWhaleAppErrorReason;
+@end
+```
+
+`error.userInfo` may carry the following additional information:
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `LBWhaleAppErrorReasonKey` | `NSNumber` | The specific reason; read it with `error.lbWhaleAppErrorReason` instead |
+| `LBWhaleAppErrorFieldKey` | `NSString` | The name of the missing configuration field; carried only by `InvalidConfig` |
+| `LBWhaleAppErrorServerCodeKey` | `NSNumber` | The original error code when a request fails; use it only for troubleshooting feedback, not for business branching |
 
 ### Additional notes {/* additional-notes */}
 
@@ -1133,10 +1492,12 @@ Before launch, confirm each of the following:
 
 - Cold start, warm start, and repeatedly opening WhaleAppSDK pages all work correctly.
 - No call to `pushURL:`/`presentURL:` or other state-dependent methods happens before `lbWhaleAppDidFinishLaunching` fires.
-- On a 401 authentication failure (remote login, refresh-token expiry), `logoutAndDestroy` has been called and the Client is redirected to sign in again; WhaleAppSDK's automatic renewal requires no Broker App intervention.
+- Both the token and refreshToken returned by `lbWhaleAppTokenDidChange:refreshToken:` are stored, and the next launch uses the latest credentials.
+- When `lbWhaleAppDidRunInError:` receives `RefreshTokenExpired`, `logoutAndDestroy` has been called and the Client is redirected to sign in again; on `InvalidAppKey` / `InvalidAppSecret`, the SDK has been destroyed; branching on the reason keeps a fallback branch.
 - Theme, language, and price-color switching (via the corresponding `LBWhaleApp.config` properties) meet product requirements.
 - Notification-tap navigation has been verified across cold start, foreground, and background, for both the SDK's built-in push and Broker's own push.
 - After logout (`logoutAndDestroy`), SDK pages are closed, network activity stops, and sensitive state is released.
 - UAT and production use separate `env` values, credentials, and push-channel configuration, never mixed.
-- Pages that require landscape orientation correctly forward it via `requiredAppInterfaceOrientationMask`.
+- Pages that require landscape orientation correctly forward it via `requiredAppInterfaceOrientationMask`; when `UIViewControllerBasedStatusBarAppearance = NO`, the landscape-page status bar callback is handled.
+- Each configured share platform has been verified for display and share callbacks under both the image and link share types.
 - Logs never contain `appSecret`, a complete token, or refresh token; URLs received via `lbWhaleAppSDKDidRequestOpenURL:` are validated against a scheme/domain/route allowlist before use.

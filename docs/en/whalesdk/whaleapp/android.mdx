@@ -7,9 +7,9 @@ description: Complete WhaleAppSDK integration and public API reference for Andro
 ## 1. Requirements {/* system-requirements */}
 
 - **Min Android SDK**: 24
-- **Target Android SDK**: 35
+- **Target Android SDK**: 36
 - **JDK**: 17+
-- **Kotlin**: 1.8.22+
+- **Kotlin**: 1.9.22+
 - **AGP**: 8.5.2+
 - **Gradle**: 8.7+
 - **Architectures**: arm64-v8a, armeabi-v7a
@@ -27,12 +27,12 @@ apply from: "${project.file('LBWhaleAppSDK/whale-sdk-config.gradle')}"
 ```
 
 ### 2.1 ARouter preprocessing (must be enabled) {/* arouter-precompilation */}
-WhaleAppSDK uses ARouter internally for routing. If preprocessing is **not enabled**, the **`init` call becomes substantially slower**. Add the following plugin to the project-level `build.gradle`:
+WhaleAppSDK uses ARouter internally for routing. If preprocessing is **not enabled**, the **first SDK startup becomes substantially slower**. Add the following plugin to the project-level `build.gradle`:
 ```groovy
 buildscript {
     dependencies {
-        //Adjust the path to the actual LBWhaleAppSDK location.
-        classpath files('./../LBWhaleAppSDK/libs/lb-arouter-register-1.1.4.jar')
+        //This example assumes LBWhaleAppSDK sits in the app directory; the path is relative to the project root, so adjust it to the actual location.
+        classpath files('./app/LBWhaleAppSDK/libs/lb-arouter-register-1.1.4.jar')
     }
 }
 ```
@@ -43,8 +43,8 @@ plugins {
 }
 ```
 
-### 2.2 Kapt and Data Binding {/* kapt-and-data-binding */}
-WhaleAppSDK requires Kapt and DataBinding support. Skip this step if the project already enables them; otherwise enable them as follows.
+### 2.2 Kapt {/* kapt-and-data-binding */}
+WhaleAppSDK requires Kapt support. Skip this step if the project already enables it; otherwise enable it as follows.
 
 Add the following to the project-level `build.gradle`:
 ```groovy
@@ -56,31 +56,37 @@ Add the following to the App-level `build.gradle`:
 plugins {
     id("org.jetbrains.kotlin.kapt")
 }
-android {
-    buildFeatures {
-        viewBinding = true
-        dataBinding = true
-    }
-}
 ```
 
-### 2.3 R8 compilation configuration {/* r8-configuration */}
-When building the App, R8 must run in compatibility mode; otherwise the SDK raises internal exceptions. Add the following to `gradle.properties` in the project root.
-```agsl
-android.enableR8.fullMode=false
+DataBinding and ViewBinding are already enabled in `whale-sdk-config.gradle`, so no extra configuration is needed.
+
+### 2.3 Orientation lock on large-screen devices (targetSdk 36 and later) {/* large-screen-orientation */}
+
+All SDK pages are portrait and lock their orientation at runtime through `setRequestedOrientation()`. Starting with targetSdk 36, the system ignores orientation locks on devices with a screen width of 600dp or more (tablets and unfolded foldables), so SDK pages rotate with the device. Some page layouts are not yet adapted to landscape and may appear distorted.
+
+If Broker App targets SDK 36 or later and needs to keep portrait orientation on large-screen devices, declare the following under `<application>` in `AndroidManifest.xml`:
+
+```xml
+<property
+    android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+    android:value="true" />
 ```
 
-## 3. Initialize SDK {/* initialize-sdk */}
+This declaration applies to the whole App and also affects how Broker App's own pages behave on large screens, so Broker App decides whether to enable it; the SDK does not declare it on Broker App's behalf. This compatibility switch stops working from Android API 37.
 
-Call the SDK's `init` method from `Application onCreate` to prepare the required resources. Call it on the main thread.
+### 2.4 Language resources (AAB language splits) {/* language-resources */}
+
+`whale-sdk-config.gradle` already sets `android { bundle { language { enableSplit = false } } }`; do not change it back to `true` in `build.gradle`. With language splits enabled, installing through Google Play installs only the language packs in the device's language list. When the SDK language differs from the device languages (for example, the device language list contains only Russian and the SDK language is `EN`), SDK page strings appear in Simplified Chinese, mixed with content returned by the server.
+
+This setting applies to the whole App, so Broker App's own language resources are also packed into the base APK and the download size grows accordingly. If `enableSplit` is turned back on, `whale-sdk-config.gradle` reports an error at build time and stops the build. The error message starts with `[LBWhaleAppSDK]`.
+
+## 3. Enable debug logging (optional) {/* initialize-sdk */}
+
+SDK initialization is now part of `startWithConfig`, so no separate initialization call is needed. To view the SDK's internal logs while debugging the integration, pass `debug = true` when starting the SDK (see [Start SDK](#start-sdk)). This parameter only takes effect on the first startup in the process; remove it from release builds.
 
 ```kotlin
-LBWhaleApp.init(application, debug = false)
+LBWhaleApp.startWithConfig(application, config, debug = true)
 ```
-
-The `debug` parameter controls whether debug logging is enabled; it defaults to `false`.
-
-ps: without ARouter preprocessing enabled, this call takes substantially longer.
 
 ## 4. Configure push {/* configure-push */}
 
@@ -90,9 +96,9 @@ For server-channel selection, cloud console setup, and the standard message shap
 
 WhaleAppSDK embeds Aliyun push. Business messages can be delivered to the client through this channel.
 
-When a message arrives while the App is in the foreground, an **in-app notification** is shown; when the App is in the background, a **system tray notification** is shown.
+When a message arrives, an **in-app notification** is shown if the SDK has started and the App is in the foreground; otherwise a **system tray notification** is shown. The push channel is registered after the SDK starts successfully.
 
-To use the built-in Aliyun push, call the method below after SDK initialization. `LBWhaleApp.pushService.init(application, pushConfig)` must be called on the main thread.
+To use the built-in Aliyun push, call the method below **before** `LBWhaleApp.startWithConfig`. `LBWhaleApp.pushService.init(application, pushConfig)` must be called on the main thread. The SDK registers the push channel only when startup succeeds, and only if the push service has already been initialized; if you initialize the push service after startup succeeds, the push channel is not registered.
 ```kotlin
 val notificationConfig = NotificationConfig(
     notificationIcon = R.mipmap.logo_notification,
@@ -108,7 +114,7 @@ val pushConfig = LBWhalePushConfig.Builder()
     .notificationConfig(notificationConfig)
     .pushCallback(object : LBWhalePushCallback {
         override fun onNotificationOpened(title: String, summary: String, extMap: Map<String, String>) {
-          //Fired when a tray notification is tapped. Check here whether the SDK is running,
+          //Fired when the Client taps a system notification or pop-up notification pushed by the SDK. Check here whether the SDK is running,
           //then call handleNotificationOpened to process the tap and navigate to the page.
           if (LBWhaleApp.isStarted()) {
             LBWhaleApp.pushService.handleNotificationOpened(title, summary, extMap)
@@ -157,11 +163,9 @@ class DemoFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     logger.i("onMessageReceived:${message.messageId}")
     //Messages the SDK's Aliyun push delivers through FCM carry a payload field; use it to identify the message source here.
-    //When payload content is present, pass it to the SDK for processing.
-    val msg = message.getData()["payload"]
-    if(msg.isNotEmpty()){
-      LBWhaleApp.pushService.onThirdPushMsg(this,LBWhalePushService.ThirdPush.FCM, msg)
-    }
+    //Pass the payload to the SDK for processing; the SDK ignores it when payload is empty.
+    val msg = message.data["payload"]
+    LBWhaleApp.pushService.onThirdPushMsg(this, LBWhalePushService.ThirdPush.FCM, msg)
   }
 }
 ```
@@ -193,7 +197,18 @@ when (val result = LBWhaleApp.pushService.handleNotificationOpened(messageJson))
 }
 ```
 
-`cause` may be `NotInitialized`, `UnrecognizedPushMessage`, `MissingPushLink`, or `InternalError`.
+`cause` may be `NotInitialized`, `UnrecognizedPushMessage`, `MissingPushLink`, or `InternalError`. Check the result first, then decide whether to fall back to Broker App's own display.
+
+#### 4.2.1 Refresh the unread message count {/* refresh-unread-message-count */}
+
+With a Broker-managed channel, the SDK does not receive the push, so the unread badge on the message center in the top-right corner of the home page does not update automatically. After receiving a Whale message, if you did not call `handleNotificationReceived` to display a notification (including when system notification permission is turned off), call the following method to have the SDK refresh the unread count:
+
+```kotlin
+LBWhaleApp.pushService.refreshUnreadMessageCount()
+```
+
+- It has no return value and no callback, and can be called from any thread.
+- Calling it before the SDK has started does nothing.
 
 ### 4.3 Notification event handling {/* notification-event-handling */}
 #### 4.3.1 Notification display {/* notification-display */}
@@ -218,39 +233,32 @@ Out-of-app notification tapped
 Start the SDK before opening any SDK page.
 
 ```kotlin
-//extraCustomConfig holds additional SDK configuration; follow the structure described in this document.
-val cryptoFont = Typeface.createFromAsset(FApp.getResources().assets, "Crypto.ttf")
-val extraConfigMap = mapOf(
-    //Whether the debug egg panel is enabled (a hidden entry point that shows internal SDK debug information; true/on, false/off)
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_DEBUG_EGG to true,
+import com.longbridge.android.app.sdk.*   //LBWhaleApp, LBWhaleAppConfig, and the enums
+import com.longbridge.core.config.*       //Configuration classes such as LBWhaleAppExtraConfig, LBWhaleAppConfigMultilingual, and LBWhaleAppConfigThemeColor
+
+//extraCustomConfig holds additional SDK configuration; see LBWhaleAppExtraConfig for the available options.
+val cryptoFont = Typeface.createFromAsset(application.assets, "Crypto.ttf")
+val extraCustomConfig = LBWhaleAppExtraConfig().apply {
+    //Whether to disable the debug egg panel (a hidden entry point that shows internal SDK debug information); true disables it, defaults to false
+    debugEggDisable = true
     //Fonts
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_FONT_CRYPTO to cryptoFont,
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED to cryptoFont,
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED_BOLD to cryptoFont,
-    //Push tip colors
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR to mapOf(
-        ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PUSH_TIP_VIEW to mapOf(
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_BACKGROUND to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#FFFFFF",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#000000",
-            ),
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_TITLE to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#000000",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#FFFFFF",
-            ),
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_CONTENT to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#000000",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#FFFFFF",
-            ),
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_ICON to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#000000",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#FFFFFF",
-            ),
-        )
-    )
-)
+    font = LBWhaleAppExtraConfig.Font().apply {
+        fontCrypto = cryptoFont
+        fontMonospaced = cryptoFont
+        fontMonospacedBold = cryptoFont
+    }
+    //Push tip colors. Configure only the default items; specific items that are not set inherit from them
+    color = LBWhaleAppExtraConfig.Color().apply {
+        pushTipView = LBWhaleAppExtraConfig.Color.PushTipView().apply {
+            defaultBackground = LBWhaleAppConfigThemeColor("#FFFFFF".toColorInt(), "#000000".toColorInt())
+            defaultTitle = LBWhaleAppConfigThemeColor("#000000".toColorInt(), "#FFFFFF".toColorInt())
+            defaultContent = LBWhaleAppConfigThemeColor("#000000".toColorInt(), "#FFFFFF".toColorInt())
+            defaultIcon = LBWhaleAppConfigThemeColor("#000000".toColorInt(), "#FFFFFF".toColorInt())
+        }
+    }
+}
 val config = LBWhaleAppConfig(
-    appName = LBWhaleAppConfigName(en = "Your_AppName"), //App name; English, Simplified and Traditional Chinese are supported
+    appName = LBWhaleAppConfigMultilingual(en = "Your_AppName"), //App name; English, Simplified and Traditional Chinese are supported
     appKey = "LB_appKey",
     appSecret = "LB_appSecret",
     appId = "LB_appId",
@@ -259,13 +267,13 @@ val config = LBWhaleAppConfig(
     theme = LBWhaleAppConfigTheme.AUTO, // Theme: AUTO, LIGHT, DARK
     language = LBWhaleAppConfigLanguage.EN, // Display language: EN, ZH_CN, ZH_HK
     priceColor = LBWhaleAppConfigPriceColor.FOLLOW_USER_SETTING, //Price up/down color configuration
-    extraCustomConfig = extraConfigMap, //extraCustomConfig holds additional SDK configuration
+    extraCustomConfig = extraCustomConfig, //extraCustomConfig holds additional SDK configuration
     env = LBWhaleAppConfigEnv.PROD //Runtime environment; defaults to PROD
 )
 LBWhaleApp.startWithConfig(application, config)
 ```
 
-Startup is asynchronous. The result is delivered through the [callback](#implement-callback).
+SDK startup has a synchronous part and an asynchronous part. The result is delivered through the [callback](#implement-callback). If ARouter preprocessing is not enabled, the synchronous part becomes substantially slower on the first startup; later startups are not noticeably affected.
 
 <Warning>
 Use only the environment and credentials delivered for the project. Do not hard-code real `appSecret`, `token`, or `refreshToken` values into the code repository.
@@ -273,15 +281,16 @@ Use only the environment and credentials delivered for the project. Do not hard-
 
 ## 6. Implement the callback {/* implement-callback */}
 
-`LBWhaleApp.callback` must be assigned before calling `startWithConfig`.
+`LBWhaleApp.callback` must be assigned before calling `startWithConfig`. All callbacks fire on the main thread.
 
 ```kotlin
 LBWhaleApp.callback = object : LBWhaleAppCallback {
-    //Fired when the SDK starts successfully; LBWhaleApp methods may only be called after this point.
+    //Fired when the SDK starts successfully; the methods in 8.1–8.4 of "Basic usage" must be called after this point.
     override fun onLBWhaleAppStarted() {}
 
     //SDK startup failed; see the error-handling section for the error types.
     //Possible errors: InvalidConfig / InvalidAppKey / InvalidAppSecret / InvalidToken / TokenExpired / RefreshTokenExpired / RequestFailed / SyncAccountFailed
+    //A RuntimeException is returned when startWithConfig is called again while the SDK is not in the IDLE state, or when SDK initialization fails
     override fun onLBWhaleAppStartFailed(error: Exception) {
         reportSanitized(error)
         when (error) {
@@ -298,27 +307,31 @@ LBWhaleApp.callback = object : LBWhaleAppCallback {
         }
     }
 
-    //A runtime error occurred; see the error handling below for the error types.
+    //A runtime error occurred; see the error-handling section for the error types.
     //Possible errors:
-    //  - RefreshTokenExpired: the refresh token expired at runtime; Broker App must destroy and restart the SDK
-    //  - NotInitialized: pushUrl / changeTheme / changeLanguage / changePriceColor or another start-dependent method
-    //    was called while the SDK had not started (status != STARTED)
-    //Note: when refresh_token becomes invalid, onLBWhaleAppRefreshTokenExpired fires first; if it does not recover,
-    //this method is called with a RefreshTokenExpired error.
+    //  - RefreshTokenExpired: the sign-in session is no longer valid (invalid token, expired refresh token, or the account
+    //    signed in on another device) and cannot be renewed; call logoutAndDestroy, obtain new tokens, then start the SDK again
+    //  - NotInitialized: pushUrl / changeTheme / changeLanguage / changePriceColor was called while the SDK had not started (status != STARTED)
+    //  - Other Exception: an exception thrown while pushUrl, finishAllActivities, or logoutAndDestroy was running
     override fun onLBWhaleAppRunInError(error: Exception) {}
 
-    //Notification after the SDK renews credentials automatically; validity and subsequent renewal stay managed by the SDK.
+    //Notification after the SDK's internal token is updated (automatic renewal succeeded, or a new token was returned
+    //through onLBWhaleAppRefreshTokenExpired); validity and subsequent renewal stay managed by the SDK.
     override fun onLBWhaleAppTokenChanged(token: String, refreshToken: String) {}
 
-    //Fired when the SDK requests navigation to another route. Parse the URL here and hand it to the Broker App router;
-    //this URL is configured by Broker on the server side.
+    //Fired when the SDK encounters a link it cannot open itself (not an lb://page route and not an http/https link,
+    //such as a Broker App page link that Broker configures on the server side). Parse the URL here and hand it to the Broker App router.
     override fun onWhaleAppSdkOpenUrlRequested(url: String) {}
+
+    //Forwards SDK analytics events (optional); Broker App can connect them to its own analytics platform here.
+    override fun onLBWhaleAppAnalyticsEvent(eventName: String, properties: JSONObject) {}
 
     //Fired when neither token nor refresh_token can be renewed.
     //The default implementation abandons retry and enters the unrecoverable authentication-failure path;
     //Broker App should destroy the SDK and return to the logged-out state.
     //Only call resolver.resolve(newToken, newRefreshToken) when the project has explicitly agreed on a separate way
     //to obtain a completely new Client credential pair.
+    //This callback fires on the main thread; obtain new credentials asynchronously and do not make synchronous network requests inside it.
     override fun onLBWhaleAppRefreshTokenExpired(resolver: LBWhaleAppRefreshTokenResolver) {
         resolver.resolve("", "")
     }
@@ -338,7 +351,7 @@ LBWhaleApp.callback = object : LBWhaleAppCallback {
 
 WhaleAppSDK validates and renews credentials internally. Broker App only supplies the initial `token` and `refreshToken` at startup; it does not call check-token or refresh-token APIs.
 
-`onLBWhaleAppRefreshTokenExpired` is the fallback callback after normal renewal fails. The default implementation above abandons retry, after which the runtime error callback raises `RefreshTokenExpired` so Broker App can destroy the SDK and return to the logged-out state. Only resolve with a new credential pair when the project has explicitly agreed on a separate way for Broker to obtain one.
+`onLBWhaleAppRefreshTokenExpired` is the fallback callback after normal renewal fails. The default implementation above abandons retry, after which the runtime error callback raises `RefreshTokenExpired` so Broker App can destroy the SDK and return to the logged-out state. Only resolve with a new credential pair when the project has explicitly agreed on a separate way for Broker to obtain one. The SDK waits 30 seconds for the resolver by default; adjust this through `LBWhaleAppExtraConfig.refreshTokenResolverTimeout`, see [LBWhaleAppRefreshTokenResolver](#refresh-token-resolver).
 
 <Note>
 Under normal operation, WhaleAppSDK completes token validation and renewal automatically, and Broker App does not call check-token or refresh-token APIs. `onLBWhaleAppRefreshTokenExpired` is a fallback extension point for a very rare failure case and should not be implemented as a regular refresh flow.
@@ -351,7 +364,7 @@ Under normal operation, WhaleAppSDK completes token validation and renewal autom
 - **Enter SDK**: fires when the first SDK page opens (live SDK page count 0 → 1).
 - **Exit SDK**: fires when the last SDK page closes (live SDK page count 1 → 0).
 - Determined by whether a page exists (`onCreate` / `onDestroy`), not by foreground/background visibility: moving the App to the background while an SDK page is still alive does not count as an exit.
-- When the SDK is destroyed (`logoutAndDestroy`) while an SDK page is still open, one more exit callback is emitted.
+- If an SDK page is still open when `logoutAndDestroy` is called, the SDK closes those pages and then fires one exit callback, which arrives asynchronously after `logoutAndDestroy` returns.
 - Both callbacks run on the main thread and may update UI directly. Every interface method has a default empty implementation, so override only the ones needed.
 
 ```kotlin
@@ -367,7 +380,7 @@ LBWhaleApp.uiCallback = object : LBWhaleAppUICallback {
 ## 8. Basic usage {/* basic-usage */}
 
 <Warning>
-Call the following methods only after the SDK has initialized successfully.
+Call the methods in 8.1–8.4 only after the SDK has started successfully (after the `onLBWhaleAppStarted` callback); otherwise `NotInitialized` is returned through `onLBWhaleAppRunInError`.
 </Warning>
 
 ### 8.1 Page routing {/* page-routing */}
@@ -406,7 +419,17 @@ LBWhaleApp.changeLanguage(LBWhaleAppConfigLanguage.EN)
 LBWhaleApp.changePriceColor(LBWhaleAppConfigPriceColor.RED_UP_GREEN_DOWN)
 ```
 
-### 8.5 Log out and destroy the SDK {/* logout-and-destroy-sdk */}
+### 8.5 Close all SDK pages {/* close-all-sdk-pages */}
+
+Close all SDK pages in the current task stack; Broker App's own pages are not affected. Use this when you want to return the Client to Broker App's screens without destroying the SDK.
+
+```kotlin
+LBWhaleApp.finishAllActivities()
+```
+
+For logout, call [Log out and destroy the SDK](#logout-and-destroy-sdk) directly; you do not need to call this method first.
+
+### 8.6 Log out and destroy the SDK {/* logout-and-destroy-sdk */}
 
 Log out and destroy the SDK, releasing memory and network requests.
 
@@ -414,9 +437,9 @@ Log out and destroy the SDK, releasing memory and network requests.
 LBWhaleApp.logoutAndDestroy()
 ```
 
-Call this when the Client signs out, switches accounts, or the SDK reports an unrecoverable authentication failure. It closes SDK pages, stops SDK activity, and clears the current startup configuration.
+Call this when the Client signs out, switches accounts, or the SDK reports an unrecoverable authentication failure. It closes SDK pages, stops SDK activity, and clears the current startup configuration; pass the configuration again when restarting the SDK.
 
-### 8.6 H5 calls into Broker App native capabilities {/* h5-source-app-bridge */}
+### 8.7 H5 calls into Broker App native capabilities {/* h5-source-app-bridge */}
 
 An H5 page inside the SDK can call a native capability that Broker App provides, such as your own share short-link service. The path is: H5 calls the SDK's `lbCallSourceApp`, the SDK fills in the current page URL and invokes `onLBWhaleAppSourceAppAPIRequested`, Broker App runs the native capability and returns through `resolver`, and the SDK forwards the result to H5 unchanged.
 
@@ -455,6 +478,7 @@ Rules:
 - The callback always fires on the main thread, so return quickly and do not block. `resolver` must be called exactly once, from any thread; the SDK switches back to the main thread before forwarding to H5. Repeated calls are discarded.
 - The SDK applies no timeout; H5 controls that itself. Call `resolver` even when your flow cannot produce a result (use `code` 3 for an unknown error), otherwise H5 waits until its own timeout.
 - Leaving the method unimplemented, or never assigning `LBWhaleApp.callback`, both count as not integrating the capability: H5 receives a bridge-layer failure (`status=false`, `code=-1`, `error="客户端未实现"`), matching iOS when the corresponding delegate method is missing.
+- `data` must be convertible to JSON (`JSONObject`, `JSONArray`, `Map`, `List`, or a primitive type). Custom class objects cannot be converted, and H5 receives a bridge-layer failure (`code=-1`).
 - Broker App and H5 agree on the meaning of `code`, `message`, and `data`; the SDK forwards them unchanged. The table below lists the Broker App-side error codes, while the success value is yours to agree with H5. These codes are a separate space from the bridge-layer codes the SDK returns to H5.
 
 |code|Meaning|When it applies|
@@ -470,25 +494,31 @@ Rules:
 | `LBWhaleAppError` | When it occurs | Handling |
 | --- | --- | --- |
 | `InvalidConfig(field)` | A required startup field is empty | Correct the integration configuration and start again |
-| `NotInitialized` | A state-dependent method is called before startup succeeds | Wait for `onLBWhaleAppStarted` before calling it |
+| `NotInitialized` | `pushUrl` / `changeTheme` / `changeLanguage` / `changePriceColor` is called before startup succeeds (returned through `onLBWhaleAppRunInError`), or a push handling method is called before startup succeeds (returned as the return value) | Wait for `onLBWhaleAppStarted` before calling it |
 | `SyncAccountFailed` | Account synchronization fails during startup | Check the network and start the SDK again |
 | `InvalidAppKey` / `InvalidAppSecret` | Project credentials are rejected by the server | Verify the delivered project configuration |
 | `InvalidToken` / `TokenExpired` | The initial Client credential passed in is invalid | Obtain a new sign-in session |
 | `RefreshTokenExpired` | The session cannot be renewed | Destroy the SDK and return to the logged-out state |
-| `RequestFailed(message, code)` | Another network request fails | Log the sanitized code and message and apply the project retry policy |
-| `UnrecognizedPushMessage` | The message is not a Whale push message | Let Broker App handle it |
-| `MissingPushLink` | A Whale message that resolves to no route | Do not navigate; report sanitized metadata |
-| `InternalError(cause)` | Unexpected exception during routing or an SDK operation | Report the sanitized stack through project monitoring |
+| `RequestFailed(message, code)` | Another network request fails | Log the sanitized `code`, `businessCode`, `failedUrl`, and message, and apply the project retry policy |
+| `UnrecognizedPushMessage` | The message is not a Whale push message (`lb_push_from` is missing, or `user_info` cannot be parsed from the JSON overload) | Let Broker App handle it |
+| `MissingPushLink` | A Whale message that is missing the `link` field | Do not navigate; report sanitized metadata |
+| `InternalError(cause)` | Unexpected exception while a push handling method is running | Report the sanitized stack through project monitoring |
+
+Every `LBWhaleAppError` carries `failedUrl`: for request errors it is the failed request's `scheme://host` plus path (without the query); for other errors it is `null`.
 
 ```kotlin
 sealed class LBWhaleAppError(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    //scheme://host + path of the failed request (without the query); null for errors that are not request errors
+    var failedUrl: String?
+
     //SDK Configuration Errors
     //If a required parameter is empty when startWithConfig is called, this exception is returned through
     //onLBWhaleAppStartFailed. Check the startup parameters.
     class InvalidConfig(field: String) : LBWhaleAppError("Invalid SDK config field: $field")
 
-    //If an SDK method is called before the SDK has started, this exception is returned through
-    //onLBWhaleAppRunInError. Start the SDK before calling the method.
+    //Calling pushUrl / changeTheme / changeLanguage / changePriceColor before the SDK has started returns this exception through onLBWhaleAppRunInError.
+    //Calling pushService.handleNotificationReceived / handleNotificationOpened before the SDK has started returns this exception
+    //through the LBWhaleAppResult.Error return value.
     object NotInitialized : LBWhaleAppError("SDK not initialized")
 
     //If fetching account information fails during startup, this exception is returned through
@@ -504,24 +534,29 @@ sealed class LBWhaleAppError(message: String, cause: Throwable? = null) : Except
 
     //If the refresh token passed to startWithConfig is invalid, this exception is returned in the
     //onLBWhaleAppStartFailed callback; obtain new tokens and start the SDK again.
-    //Receiving it in onLBWhaleAppRunInError means the account signed in on another device: call logoutAndDestroy
-    //to log the SDK out, then start it again after obtaining new tokens.
+    //Receiving it in onLBWhaleAppRunInError means the sign-in session is no longer valid and cannot be renewed (invalid token,
+    //expired refresh token, or the account signed in on another device): call logoutAndDestroy to log the SDK out,
+    //then start it again after obtaining new tokens.
     object RefreshTokenExpired : LBWhaleAppError("Refresh token has expired")
 
     //Network Request Errors
     //If another network request error occurs during startWithConfig, this exception is returned through
     //onLBWhaleAppStartFailed. Try a different network or simply restart the SDK.
-    class RequestFailed(message: String, val code: Int) : LBWhaleAppError("Request failed (code $code): $message")
+    //code: the HTTP status code when the HTTP status is not 200, otherwise the business error code; -1 when the request throws
+    class RequestFailed(message: String, val code: Int) : LBWhaleAppError("Request failed (code $code): $message") {
+        var businessCode: Int   //Business error code from the response body; 0 when unavailable
+    }
 
     //Push Message Errors
-    //Returned when LBWhaleApp.pushService.handleNotificationOpened detects a message that is not an LB message.
+    //Returned by pushService.handleNotificationReceived / handleNotificationOpened when the message is not an LB push message
+    //(the lb_push_from field is missing, or user_info cannot be parsed from the JSON overload).
     object UnrecognizedPushMessage : LBWhaleAppError("Unrecognized push message format")
 
-    //Returned when LBWhaleApp.pushService.handleNotificationOpened receives an LB push message
-    //whose parsed navigation link is empty.
+    //Returned by pushService.handleNotificationOpened when an LB push message is missing the link field.
     object MissingPushLink : LBWhaleAppError("Push message missing link")
 
-    //Uniform wrapper for unexpected internal SDK exceptions; cause keeps the original Throwable for stack reporting.
+    //Unexpected exception raised while pushService.handleNotificationReceived / handleNotificationOpened is running;
+    //cause keeps the original Throwable for stack reporting.
     class InternalError(cause: Throwable, message: String? = cause.message)
         : LBWhaleAppError(message ?: "Internal SDK error", cause)
 }
@@ -542,6 +577,8 @@ The following third-party libraries may conflict:
 | `com.github.barteksc:android-pdf-viewer` | [AndroidPdfViewerV2](https://github.com/barteksc/AndroidPdfViewerV2), [PdfiumAndroid](https://github.com/meganz/PdfiumAndroid) |
 | `com.zhihu.android:matisse` | [Matisse](https://github.com/zhihu/Matisse) |
 | `com.contrarywind:Android-PickerView` | [Android-PickerView](https://github.com/Bigkoo/Android-PickerView) |
+| `com.contrarywind:wheelview` | [Android-PickerView](https://github.com/Bigkoo/Android-PickerView) |
+| `cn.bingoogolapple:bga-qrcode-zxing` | [BGAQRCode-Android](https://github.com/bingoogolapple/BGAQRCode-Android) |
 | `skin.support:skin-support` | [Android-skin-support](https://github.com/ximsfei/Android-skin-support) |
 | `com.github.tbruyelle:rxpermissions` | [RxPermissions](https://github.com/tbruyelle/RxPermissions) |
 | `com.github.gzu-liyujiang` | [Android_CN_OAID](https://github.com/gzu-liyujiang/Android_CN_OAID) |
@@ -553,6 +590,28 @@ implementation("xxxxxxxxxx") {
     exclude group: "xxxxx", module: "xxxxxx"
 }
 ```
+
+### LiveEventBus {/* live-event-bus */}
+
+The SDK uses a Longbridge-maintained fork of LiveEventBus internally (package name `com.longbridge.liveeventbus`, with cross-process communication disabled). It is distributed with the SDK as a local AAR, and `whale-sdk-config.gradle` already includes it.
+
+- If Broker App depends on the original LiveEventBus and does not need cross-process communication, you can remove the existing `com.github.michaellee123:LiveEventBus` dependency and change `com.jeremyliao.liveeventbus` to `com.longbridge.liveeventbus` in your code.
+- If Broker App depends on the original LiveEventBus and needs cross-process communication, keep the `com.github.michaellee123:LiveEventBus` dependency.
+
+### Protobuf runtime (javalite) {/* protobuf-javalite */}
+
+The SDK declares the standard coordinate `com.google.protobuf:protobuf-javalite:4.28.3` in `whale-sdk-config.gradle` and shares a single runtime with Broker App. Note the following three points:
+
+- **The minimum version is `protobuf-javalite:4.28.3`**. Gradle automatically selects the highest version between Broker App and the SDK, so no configuration is usually needed. **Do not pin the version if you can avoid it**; if you must use `force` or `strictly`, the pinned value must be both ≥ `4.28.3` and ≥ Broker App's own protoc version. When the runtime version is lower than the generated-code version, exceptions such as `StringIndexOutOfBoundsException` are thrown when messages are received, rather than at startup.
+- **Do not add the full `protobuf-java`**. It uses exactly the same package names as javalite but is a different artifact, so Gradle cannot resolve the conflict and the build fails with `Duplicate class com.google.protobuf.*`. If a dependency chain pulls it in transitively, exclude it:
+
+  ```groovy
+  implementation("xxxxxxxxxx") {
+      exclude group: "com.google.protobuf", module: "protobuf-java"
+  }
+  ```
+
+- **No obfuscation configuration is needed**. javalite reads and writes generated classes through field-name reflection; the required keep rules ship in the `proguard.txt` of `libs/libpb-x.y.z.aar` and are merged automatically by AGP, so you do not need to add protobuf rules to `proguard-rules.pro`.
 
 ## 11. API reference {/* api-reference */}
 
@@ -570,14 +629,22 @@ var uiCallback: LBWhaleAppUICallback?
 //The SDK's built-in push service instance
 val pushService: LBWhalePushService
 
-//Initialize the SDK; the debug parameter controls whether debug logging is enabled
-fun init(application: Application, debug: Boolean = false)
+//The current startup configuration; read-only. Assigned once startWithConfig passes configuration validation; null after logoutAndDestroy
+val config: LBWhaleAppConfig?
+
+//Custom multilingual text overrides; the key is a text identifier agreed with the SDK. Valid only for the current startup and cleared
+//after logoutAndDestroy, so set it before every startup; each call replaces the whole table
+fun setCustomOverridesText(overrides: Map<String, LBWhaleAppConfigMultilingual>)
 
 //Start the SDK (asynchronous); the result is delivered through LBWhaleAppCallback
-fun startWithConfig(application: Application, config: LBWhaleAppConfig)
+//debug enables the SDK's internal logs and only takes effect on the first startup in the process; do not enable it in release builds
+fun startWithConfig(application: Application, config: LBWhaleAppConfig, debug: Boolean? = null)
 
 //Log out and destroy the SDK, releasing memory and network requests
 fun logoutAndDestroy()
+
+//Close all SDK pages in the current task stack without affecting Broker App's own pages
+fun finishAllActivities()
 
 //Navigate to a route page
 fun pushUrl(uriString: String, bundle: Bundle? = null, flags: Int? = null)
@@ -594,7 +661,7 @@ fun changePriceColor(priceColor: LBWhaleAppConfigPriceColor)
 //Whether the SDK has started (status == STARTED)
 fun isStarted(): Boolean
 
-//Get the SDK's current status (IDLE / STARTING / STARTED / RELEASING, etc.)
+//Get the SDK's current status: Status.IDLE / STARTING / STARTED / RELEASING
 fun getStatus(): Status
 
 //Get the SDK version (including the git commit id)
@@ -622,6 +689,9 @@ fun onThirdPushMsg(context: Context, thirdPush: ThirdPush, msg: String?)
 //Parse a notification message and display an in-app notification (called after a Broker-managed channel receives a message)
 //Returns LBWhaleAppResult<Unit>; on LBWhaleAppResult.Error, cause may be NotInitialized (SDK not started) /
 //UnrecognizedPushMessage (not an LB push message) / InternalError (unexpected internal exception)
+//Returns Ok without displaying a notification when system notification permission is turned off, or when the message's
+//message_type is order-done / order-part-done / disable_show_message_when_app_in_foreground
+//When callback is null, the SDK handles navigation on notification tap; when an implementation is passed, the navigation url is handed back to Broker App
 fun handleNotificationReceived(
     title: String,
     summary: String,
@@ -639,8 +709,9 @@ fun handleNotificationReceived(
 //Returns LBWhaleAppResult<Unit>; on LBWhaleAppResult.Error, cause may be:
 //  - LBWhaleAppError.NotInitialized          : the SDK has not started (call LBWhaleApp.startWithConfig first)
 //  - LBWhaleAppError.UnrecognizedPushMessage : extMap has no lb_push_from field, so the message did not come from LB push
-//  - LBWhaleAppError.MissingPushLink         : an LB push message whose parsed navigation link is empty
+//  - LBWhaleAppError.MissingPushLink         : an LB push message whose extMap has no link field
 //  - LBWhaleAppError.InternalError           : fallback wrapper for unexpected exceptions raised during routing / tracking
+//When callback is null, the SDK calls pushUrl to navigate; when an implementation is passed, the navigation url is handed back to Broker App
 fun handleNotificationOpened(
     title: String,
     summary: String,
@@ -654,13 +725,19 @@ fun handleNotificationOpened(
     callback: NotificationRouterCallback? = null
 ): LBWhaleAppResult<Unit>
 
+//Ask the SDK to refresh the home-page unread message count (call when a Broker-managed channel receives a message and handleNotificationReceived is not called)
+//Can be called from any thread; does nothing when the SDK has not started
+fun refreshUnreadMessageCount()
+
 //Router callback; the SDK returns the final navigation URL after parsing the notification
 fun interface NotificationRouterCallback {
     fun onRouter(url: String)
 }
 
 //Currently supported third-party vendor channels
-enum class ThirdPush { FCM }
+enum class ThirdPush(val thirdTokenKeyword: String) {
+    FCM(...)
+}
 ```
 
 The complete-JSON overloads first read `title`, `body`, and `user_info`, then call the matching field overloads. Both field overloads are generated for Java through `@JvmOverloads`.
@@ -681,43 +758,160 @@ sealed class LBWhaleAppResult<out T> {
 }
 ```
 
-Kotlin extensions include `onSuccess`, `onError`, `map`, `fold`, `getOrNull`, and `getOrElse`.
+Kotlin extensions include `onSuccess`, `onError`, `map`, `fold`, `getOrNull`, and `getOrElse`. In Java, use `instanceof` to check the branch:
+
+```java
+LBWhaleAppResult<Unit> r = LBWhaleApp.pushService.handleNotificationOpened(title, summary, extMap);
+if (r instanceof LBWhaleAppResult.Error) {
+    handleError(((LBWhaleAppResult.Error) r).getCause());
+}
+```
+
+`Error.cause` is a subtype of `LBWhaleAppError`; see [Error handling](#error-handling) for what each one means.
 
 ### 11.3 LBWhaleAppConfig - startup configuration {/* startup-configuration */}
 
-The SDK configuration class, used to set the parameters the SDK needs at startup.
+The SDK configuration class, used to set the parameters the SDK needs at startup. `LBWhaleAppConfig` and the theme, language, runtime environment, and price color enums are in the `com.longbridge.android.app.sdk` package; `LBWhaleAppExtraConfig`, `LBWhaleAppConfigMultilingual`, and the other configuration classes are in the `com.longbridge.core.config` package.
 
 ```kotlin
-class LBWhaleAppConfig(
-    val appName: LBWhaleAppConfigName,
-    val appKey: String,
-    val appSecret: String,
-    val appId: String,
-    val token: String,
-    val refreshToken: String,
-    var theme: LBWhaleAppConfigTheme = LBWhaleAppConfigTheme.AUTO,
-    var language: LBWhaleAppConfigLanguage = LBWhaleAppConfigLanguage.EN,
-    var priceColor: LBWhaleAppConfigPriceColor = LBWhaleAppConfigPriceColor.FOLLOW_USER_SETTING,
-    val defaultAccountChannel: String = "",
-    val webDomainPrefix: String = "",
-    val extraCustomConfig: Map<String, Any>? = null,
-    val env: LBWhaleAppConfigEnv = LBWhaleAppConfigEnv.PROD
+//Constructor parameters
+LBWhaleAppConfig(
+    appName: LBWhaleAppConfigMultilingual,
+    appKey: String,
+    appSecret: String,
+    appId: String,
+    token: String,
+    refreshToken: String,
+    theme: LBWhaleAppConfigTheme = LBWhaleAppConfigTheme.AUTO,
+    language: LBWhaleAppConfigLanguage = LBWhaleAppConfigLanguage.EN,
+    priceColor: LBWhaleAppConfigPriceColor = LBWhaleAppConfigPriceColor.FOLLOW_USER_SETTING,
+    defaultAccountChannel: String = "",
+    webDomainPrefix: String = "",
+    extraCustomConfig: LBWhaleAppExtraConfig?,   //Must be passed explicitly; pass LBWhaleAppExtraConfig() when there is no extra configuration
+    env: LBWhaleAppConfigEnv = LBWhaleAppConfigEnv.PROD
 )
 ```
 
-For the related types, see [Application name](#application-name), [Theme mode](#theme-mode), [Display language](#display-language), [Runtime environment](#runtime-environment), and [Price color settings](#price-color-settings) below.
+For the related types, see [Extra configuration](#extra-config), [Multilingual text](#application-name), [Theme mode](#theme-mode), [Display language](#display-language), [Runtime environment](#runtime-environment), and [Price color settings](#price-color-settings) below.
 
-### 11.4 LBWhaleAppConfigName - application name {/* application-name */}
+#### LBWhaleAppExtraConfig - extra configuration {/* extra-config */}
+
+Every field is nullable; assign only the ones you need.
 
 ```kotlin
-data class LBWhaleAppConfigName(
-    val en: String, //English name
-    val zhCN: String? = null, //Simplified Chinese name
-    val zhHK: String? = null //Traditional Chinese name
+class LBWhaleAppExtraConfig {
+    var font: Font?                                     //Fonts
+    var color: Color?                                   //Colors
+    var deviceId: String?                               //Device ID; once set to a non-empty value, the SDK uses this value everywhere internally
+    var sharePlatforms: List<LBWhaleAppSharePlatform>?  //Custom share platforms
+    var debugEggDisable: Boolean?                       //Debug egg disable switch; true disables it, defaults to false (enabled)
+    var refreshTokenResolverTimeout: Long?              //Refresh token resolver timeout (milliseconds); defaults to 30000; values ≤ 0 use the default
+    var fundingCallbackTimeoutSeconds: Long?            //Timeout for waiting on the Broker App callback during fund queries / exchanges (seconds); defaults to 60; values ≤ 0 use the default
+
+    class Font {
+        var fontCrypto: Typeface?                       //Market-data digit font
+        var fontMonospaced: Typeface?                   //Regular monospaced font
+        var fontMonospacedBold: Typeface?               //Bold monospaced font
+    }
+
+    class Color {
+        var pushTipView: PushTipView?                   //Push / order tip view colors
+
+        class PushTipView {
+            //Background colors. Any item that is not set inherits defaultBackground
+            var orderCompleted: LBWhaleAppConfigThemeColor?  //Order completed
+            var orderFailed: LBWhaleAppConfigThemeColor?     //Order failed
+            var orderLimit: LBWhaleAppConfigThemeColor?      //Order limited
+            var other: LBWhaleAppConfigThemeColor?           //Other tips
+            var defaultBackground: LBWhaleAppConfigThemeColor?
+
+            //Text and icon colors. Items that are not set inherit the matching default item
+            var title: LBWhaleAppConfigThemeColor?
+            var content: LBWhaleAppConfigThemeColor?
+            var icon: LBWhaleAppConfigThemeColor?
+
+            //Order-cancellation tips. Items that are not set first inherit the non-cancellation items above, then the default items
+            var revokeTitle: LBWhaleAppConfigThemeColor?
+            var revokeContent: LBWhaleAppConfigThemeColor?
+            var revokeIcon: LBWhaleAppConfigThemeColor?
+
+            var defaultTitle: LBWhaleAppConfigThemeColor?
+            var defaultContent: LBWhaleAppConfigThemeColor?
+            var defaultIcon: LBWhaleAppConfigThemeColor?
+        }
+    }
+}
+
+//Color values per theme; when dark is omitted, dark mode reuses light
+data class LBWhaleAppConfigThemeColor(
+    @ColorInt val light: Int,
+    @ColorInt val dark: Int? = null
+)
+
+//Custom share platform. Shown in list order; the SDK filters by the current share type (see availableShareTypes)
+data class LBWhaleAppSharePlatform(
+    val platformName: LBWhaleAppConfigMultilingual,   //Platform name; see "Multilingual text"
+    val platformIconImage: LBWhaleAppConfigThemeIcon, //Platform icon; square, 120x120 recommended, switches with the theme
+    val availableShareTypes: Int,                     //Supported share types; a bit mask that can be combined
+    val callback: Callback                            //Fired when the Client taps this platform; required
+) {
+    interface Callback {
+        fun onShare(content: LBWhaleAppShareInfoModel)
+    }
+}
+
+//Share types, combined bitwise; for example, IMAGE or WEB_PAGE supports both images and web links
+object LBWhaleAppShareType {
+    const val IMAGE = 1 shl 0
+    const val WEB_PAGE = 1 shl 1
+}
+
+//Icons per theme; when dark is omitted, dark mode reuses light
+data class LBWhaleAppConfigThemeIcon(
+    @DrawableRes val light: Int,
+    @DrawableRes val dark: Int? = null
+)
+
+//Share content passed back to Broker App; read-only
+class LBWhaleAppShareInfoModel {
+    val title: String?      //Title; web page sharing only
+    val desc: String?       //Description; web page sharing only
+    val webPageURL: String? //Web page link; web page sharing only
+    val imageUrl: String?   //Network image URL of the content; web page sharing only; null when the content has no image
+    val image: File?        //Local image file; image sharing only; a temporary file generated by the SDK, so use it inside the callback or copy it yourself
+}
+```
+
+Share platform configuration example:
+
+```kotlin
+extraCustomConfig.sharePlatforms = listOf(
+    LBWhaleAppSharePlatform(
+        platformName = LBWhaleAppConfigMultilingual(en = "WeChat", zhCN = "微信", zhHK = "微信"),
+        platformIconImage = LBWhaleAppConfigThemeIcon(R.mipmap.wx_light, R.mipmap.wx_dark),
+        availableShareTypes = LBWhaleAppShareType.IMAGE or LBWhaleAppShareType.WEB_PAGE,
+        callback = object : LBWhaleAppSharePlatform.Callback {
+            override fun onShare(content: LBWhaleAppShareInfoModel) {
+                //Call Broker App's own share SDK here
+            }
+        }
+    )
 )
 ```
 
-`en` is required; `zhCN` and `zhHK` are optional.
+### 11.4 LBWhaleAppConfigMultilingual - multilingual text {/* application-name */}
+
+Configuration items that need multiple languages, such as the application name and share platform names, all use this type. The SDK picks the value for the current language, falls back to English when the current language is not set, and applies its own fallback when all three languages are empty.
+
+```kotlin
+data class LBWhaleAppConfigMultilingual(
+    val en: String? = null, //English text
+    val zhCN: String? = null, //Simplified Chinese text
+    val zhHK: String? = null //Traditional Chinese text
+)
+```
+
+This type replaces the former `LBWhaleAppConfigName`.
 
 ### 11.5 LBWhaleAppConfigTheme - theme mode {/* theme-mode */}
 
@@ -741,7 +935,7 @@ enum class LBWhaleAppConfigLanguage {
 
 ### 11.7 LBWhaleAppConfigEnv - runtime environment {/* runtime-environment */}
 ```kotlin
-enum class LBWhaleAppConfigEnv() {
+enum class LBWhaleAppConfigEnv {
     PROD, // Production environment
     SIT, // SIT environment
     TEST // Test environment
@@ -761,23 +955,8 @@ enum class LBWhaleAppConfigPriceColor(val value: Int) {
 
 `RED_UP_GREEN_DOWN` and `GREEN_UP_RED_DOWN` hide the in-SDK price-color setting entry point; `FOLLOW_USER_SETTING` keeps that entry point and follows the user's own in-SDK choice.
 
-### ExtraCustomConfigKey - advanced configuration {/* advanced-configuration */}
-
-| Constant | Value type | Purpose |
-| --- | --- | --- |
-| `LB_APPSDK_CONFIG_DEBUG_EGG` | `Boolean` | Whether the debug egg panel is enabled |
-| `LB_APPSDK_CONFIG_KEY_FONT_CRYPTO` | `Typeface` | Market-data digit font |
-| `LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED` | `Typeface` | Regular monospaced font |
-| `LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED_BOLD` | `Typeface` | Bold monospaced font |
-| `LB_APPSDK_CONFIG_KEY_COLOR` | `Map` | Root node of the custom color configuration |
-| `LB_APPSDK_CONFIG_KEY_PUSH_TIP_VIEW` | `Map` | Push tip color configuration |
-| `LB_APPSDK_CONFIG_KEY_DEVICE_ID` | `String` | Broker-provided device identifier |
-| `LB_APPSDK_CONFIG_KEY_REFRESH_TOKEN_RESOLVER_TIMEOUT` | seconds | Timeout for the exceptional token-renewal fallback callback; defaults to 30 seconds |
-
-Push tips support order-completed, order-failed, order-limit, and other-message states, as well as the default background, title, content, and icon colors. Light and dark values use `LB_APPSDK_CONFIG_KEY_COLOR_LIGHT` and `LB_APPSDK_CONFIG_KEY_COLOR_DARK` respectively. Reference the `ExtraCustomConfigKey` constants in the current SDK directly; do not copy the string literals into Broker App.
-
 ### 11.9 LBWhalePushConfig - push configuration {/* push-configuration */}
-Built through `LBWhalePushConfig.Builder()`.
+Built through `LBWhalePushConfig.Builder()`; for usage, see [Option 1: Whale-managed channel](#whale-managed-channel). `appKey`, `appSecret`, and `notificationConfig` are required; if any is missing, `build()` throws an `IllegalArgumentException`.
 ```kotlin
 class LBWhalePushConfig private constructor(
     val appKey: String, //Aliyun appKey
@@ -807,18 +986,9 @@ data class NotificationConfig(
 )
 ```
 
-### 11.11 FCMPushConfig - FCM push configuration {/* fcm-push-configuration */}
-All four fields of this public data type are required, or an `IllegalArgumentException` is thrown. The current `LBWhalePushConfig.Builder` does not accept this object; integrate the FCM vendor channel through `repotThirdToken` and `onThirdPushMsg`.
-```kotlin
-data class FCMPushConfig(
-    val sendId: String,
-    val applicationId: String,
-    val projectId: String,
-    val apiKey: String,
-)
-```
+### 11.11 LBWhaleAppCallback - SDK event callback {/* sdk-event-callback */}
 
-### 11.12 LBWhaleAppCallback - SDK event callback {/* sdk-event-callback */}
+All callbacks fire on the main thread.
 
 ```kotlin
 interface LBWhaleAppCallback {
@@ -831,11 +1001,15 @@ interface LBWhaleAppCallback {
     //A runtime error occurred
     fun onLBWhaleAppRunInError(error: Exception)
 
-    //Notification after the SDK renews credentials automatically; validity and subsequent renewal stay managed by the SDK
+    //Notification after the SDK's internal token is updated (automatic renewal succeeded, or a new token was returned through the resolver);
+    //consecutive updates with the same values are notified only once; validity and subsequent renewal stay managed by the SDK
     fun onLBWhaleAppTokenChanged(token: String, refreshToken: String)
 
-    //Callback requesting navigation to a specific URL
+    //Fired when the SDK encounters a link it cannot open itself (not an lb://page route and not an http/https link); Broker App parses and navigates
     fun onWhaleAppSdkOpenUrlRequested(url: String)
+
+    //Forwards SDK analytics events; default empty implementation
+    fun onLBWhaleAppAnalyticsEvent(eventName: String, properties: JSONObject) {}
 
     /**
      * Fired when the refresh token becomes invalid.
@@ -849,17 +1023,17 @@ interface LBWhaleAppCallback {
 
     /**
      * An H5 page inside the SDK calls a Broker App native capability. See "H5 calls into Broker App
-     * native capabilities" for the contract. Leaving it out means the capability is not integrated and
+     * native capabilities" for the contract. The default implementation means the capability is not integrated and
      * H5 receives a bridge-layer failure (status=false, code=-1, error="客户端未实现").
      */
     fun onLBWhaleAppSourceAppAPIRequested(
         request: LBWhaleAppSourceAppRequest,
         resolver: LBWhaleAppSourceAppResolver,
-    )
+    ) { ... }
 }
 ```
 
-### 11.13 LBWhaleAppSourceAppRequest / Result - data models for H5 calls into Broker App {/* source-app-bridge-models */}
+### 11.12 LBWhaleAppSourceAppRequest / Result - data models for H5 calls into Broker App {/* source-app-bridge-models */}
 
 ```kotlin
 //H5 -> Broker App request
@@ -871,22 +1045,22 @@ data class LBWhaleAppSourceAppRequest(
 
 //Broker App -> H5 result; the SDK parses none of the three fields and forwards them unchanged
 data class LBWhaleAppSourceAppResult(
-    val code: Int,            //Broker App JSBridge error code; see the table in 8.6
-    val message: String? = null,
-    val data: Any? = null,    //JSONObject / JSONArray recommended; Map / List / POJO also work
+    val code: Int,            //Broker App JSBridge error code; see the table in 8.7
+    val message: String? = null,  //H5 receives an empty string when this is null
+    val data: Any? = null,    //must be convertible to JSON: JSONObject / JSONArray / Map / List / primitive types; a custom class object causes H5 to receive a bridge-layer failure
 )
 
-//entry point for Broker App to return the result; call it exactly once, from any thread
+//entry point for Broker App to return the result; call it exactly once, from any thread; repeated calls are discarded
 fun interface LBWhaleAppSourceAppResolver {
     fun resolve(result: LBWhaleAppSourceAppResult)
 }
 ```
 
-### 11.14 LBWhalePushCallback - push event callback {/* push-event-callback */}
+### 11.13 LBWhalePushCallback - push event callback {/* push-event-callback */}
 ```kotlin
 interface LBWhalePushCallback {
     /**
-     * Fired when the Client taps a tray notification.
+     * Fired when the Client taps a system notification or pop-up notification pushed by the SDK.
      * Parameters: title is the notification title, summary is the notification summary,
      * and extMap holds the extension fields passed through by Aliyun.
      * Check inside the callback whether the SDK has started: if it has, call
@@ -896,7 +1070,8 @@ interface LBWhalePushCallback {
     fun onNotificationOpened(title: String, summary: String, extMap: Map<String, String>)
 
     /**
-     * Fired when push-channel (Aliyun) registration fails; the iOS counterpart is NotificationErrorPushStartFailed.
+     * Fired when push-channel (Aliyun) registration fails; registration happens after the SDK starts successfully.
+     * The iOS counterpart is NotificationErrorPushStartFailed.
      * Common causes: wrong appKey/appSecret, an AndroidManifest package name that differs from the console,
      * or the push service not being enabled in the Aliyun console.
      * Note: PUSH_20110 (device already registered) does not trigger this callback.
@@ -905,7 +1080,7 @@ interface LBWhalePushCallback {
 }
 ```
 
-### 11.15 LBWhaleAppUICallback - SDK page enter / exit callback {/* sdk-page-lifecycle-callback */}
+### 11.14 LBWhaleAppUICallback - SDK page enter / exit callback {/* sdk-page-lifecycle-callback */}
 
 Enter and exit are determined by whether a page exists (`onCreate` / `onDestroy`), not by foreground/background visibility. Both methods have a default empty implementation, so override only the ones needed; both are called on the main thread.
 
@@ -914,21 +1089,37 @@ interface LBWhaleAppUICallback {
     //Enter SDK: fired when the first SDK page opens (live SDK page count 0 -> 1)
     fun onLBWhaleAppEnterSdkPage() {}
 
-    //Exit SDK: fired when all SDK pages close (live SDK page count 1 -> 0); emitted once more if the SDK is destroyed while a page is still open
+    //Exit SDK: fired when all SDK pages close (live SDK page count 1 -> 0); if an SDK page is still open when logoutAndDestroy is called, fired once after the pages close
     fun onLBWhaleAppExitSdkPage() {}
 }
 ```
+
+### 11.15 LBWhaleAppRefreshTokenResolver - token resolver {/* refresh-token-resolver */}
+
+The parameter type of `LBWhaleAppCallback.onLBWhaleAppRefreshTokenExpired`. After obtaining new credentials, Broker App returns them to the SDK through it.
+
+```kotlin
+fun interface LBWhaleAppRefreshTokenResolver {
+    //On receipt, the SDK writes the credentials to storage and retries the request that just failed
+    fun resolve(token: String, refreshToken: String)
+}
+```
+
+- **You must call `resolve`**: if you do not, the network thread waits until the timeout. To abandon retry, pass `resolve("", "")`.
+- Calls made after the waiting window has elapsed are ignored. The waiting window defaults to 30000 milliseconds and can be adjusted through `LBWhaleAppExtraConfig.refreshTokenResolverTimeout`.
 
 ## 12. Acceptance checklist {/* acceptance-checklist */}
 
 Before launch, confirm each of the following:
 
-- Cold start, warm start, and repeatedly opening WhaleAppSDK pages all work correctly; ARouter precompilation is enabled (otherwise `init` becomes significantly slower).
+- Cold start, warm start, and repeatedly opening WhaleAppSDK pages all work correctly; ARouter precompilation is enabled (otherwise the first startup becomes significantly slower).
 - No call to `pushUrl`/`changeTheme` or other state-dependent methods happens before `onLBWhaleAppStarted` fires.
 - On `RefreshTokenExpired` (remote login, renewal failure), the SDK has been destroyed and the Client redirected to sign in again; WhaleAppSDK's automatic renewal requires no Broker App intervention.
 - Theme, language, and price-color switching (`changeTheme`/`changeLanguage`/`changePriceColor`) meets product requirements.
 - Notification-tap navigation has been verified across cold start, foreground, and background, for both the SDK's built-in push and Broker's own channel.
 - After logout (`logoutAndDestroy`), SDK pages are closed, network activity stops, and sensitive state is released.
 - UAT and production use separate `env` values, credentials, and push-channel configuration, never mixed.
-- R8 compatibility mode is enabled (`android.enableR8.fullMode=false`), and dependency conflicts are excluded as needed.
+- Dependency conflicts (customized third-party libraries, LiveEventBus, protobuf) are excluded as needed; AAB language splits have not been turned back on.
+- When targetSdk is 36 or later, SDK page orientation on large-screen devices has been confirmed to behave as expected.
+- Configured share platforms have been verified for both display and callback in both image and web link sharing.
 - Logs never contain `appSecret`, a complete token, or refresh token; URLs received via `onWhaleAppSdkOpenUrlRequested` are validated against a scheme/domain/route allowlist before use.
