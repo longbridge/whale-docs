@@ -32,6 +32,9 @@ import corporateActionZhHKSource from "../../../broker-api/corporate-action.zh-H
 import reportsEnSource from "../../../broker-api/reports.en.yml?raw";
 import reportsZhCNSource from "../../../broker-api/reports.zh-CN.yml?raw";
 import reportsZhHKSource from "../../../broker-api/reports.zh-HK.yml?raw";
+import brokerMgmtEnSource from "../../../broker-api/broker-management.en.yml?raw";
+import brokerMgmtZhCNSource from "../../../broker-api/broker-management.zh-CN.yml?raw";
+import brokerMgmtZhHKSource from "../../../broker-api/broker-management.zh-HK.yml?raw";
 import riskControlEnSource from "../../../broker-api/risk-control.en.yml?raw";
 import riskControlZhCNSource from "../../../broker-api/risk-control.zh-CN.yml?raw";
 import riskControlZhHKSource from "../../../broker-api/risk-control.zh-HK.yml?raw";
@@ -107,6 +110,9 @@ const corporateActionZhHK = parse(corporateActionZhHKSource) as OpenApiDocument;
 const reportsEn = parse(reportsEnSource) as OpenApiDocument;
 const reportsZhCN = parse(reportsZhCNSource) as OpenApiDocument;
 const reportsZhHK = parse(reportsZhHKSource) as OpenApiDocument;
+const brokerMgmtEn = parse(brokerMgmtEnSource) as OpenApiDocument;
+const brokerMgmtZhCN = parse(brokerMgmtZhCNSource) as OpenApiDocument;
+const brokerMgmtZhHK = parse(brokerMgmtZhHKSource) as OpenApiDocument;
 const riskControlEn = parse(riskControlEnSource) as OpenApiDocument;
 const riskControlZhCN = parse(riskControlZhCNSource) as OpenApiDocument;
 const riskControlZhHK = parse(riskControlZhHKSource) as OpenApiDocument;
@@ -152,9 +158,9 @@ function mergeDocuments(
 }
 
 const documents = {
-  en: mergeDocuments(whaleApiEn, accountAssetsEn, miscEn, clearingEn, billingEn, suspiciousEn, serviceParamEn, bookkeepingEn, announcementEn, corporateActionEn, reportsEn, riskControlEn, virtualAssetsEn, fundEn, ipoEn, cashMgmtEn, securitiesEn),
-  "zh-CN": mergeDocuments(whaleApiZhCN, accountAssetsZhCN, miscZhCN, clearingZhCN, billingZhCN, suspiciousZhCN, serviceParamZhCN, bookkeepingZhCN, announcementZhCN, corporateActionZhCN, reportsZhCN, riskControlZhCN, virtualAssetsZhCN, fundZhCN, ipoZhCN, cashMgmtZhCN, securitiesZhCN),
-  "zh-HK": mergeDocuments(whaleApiZhHK, accountAssetsZhHK, miscZhHK, clearingZhHK, billingZhHK, suspiciousZhHK, serviceParamZhHK, bookkeepingZhHK, announcementZhHK, corporateActionZhHK, reportsZhHK, riskControlZhHK, virtualAssetsZhHK, fundZhHK, ipoZhHK, cashMgmtZhHK, securitiesZhHK),
+  en: mergeDocuments(whaleApiEn, accountAssetsEn, miscEn, clearingEn, billingEn, suspiciousEn, serviceParamEn, bookkeepingEn, announcementEn, corporateActionEn, reportsEn, brokerMgmtEn, riskControlEn, virtualAssetsEn, fundEn, ipoEn, cashMgmtEn, securitiesEn),
+  "zh-CN": mergeDocuments(whaleApiZhCN, accountAssetsZhCN, miscZhCN, clearingZhCN, billingZhCN, suspiciousZhCN, serviceParamZhCN, bookkeepingZhCN, announcementZhCN, corporateActionZhCN, reportsZhCN, brokerMgmtZhCN, riskControlZhCN, virtualAssetsZhCN, fundZhCN, ipoZhCN, cashMgmtZhCN, securitiesZhCN),
+  "zh-HK": mergeDocuments(whaleApiZhHK, accountAssetsZhHK, miscZhHK, clearingZhHK, billingZhHK, suspiciousZhHK, serviceParamZhHK, bookkeepingZhHK, announcementZhHK, corporateActionZhHK, reportsZhHK, brokerMgmtZhHK, riskControlZhHK, virtualAssetsZhHK, fundZhHK, ipoZhHK, cashMgmtZhHK, securitiesZhHK),
 } as const;
 
 const domainDocuments = {
@@ -170,6 +176,7 @@ const domainDocuments = {
     ["broker-api/announcement.en.yml", announcementEn],
     ["broker-api/corporate-action.en.yml", corporateActionEn],
     ["broker-api/reports.en.yml", reportsEn],
+    ["broker-api/broker-management.en.yml", brokerMgmtEn],
     ["broker-api/risk-control.en.yml", riskControlEn],
     ["broker-api/virtual-assets.en.yml", virtualAssetsEn],
     ["broker-api/fund.en.yml", fundEn],
@@ -189,6 +196,7 @@ const domainDocuments = {
     ["broker-api/announcement.zh-CN.yml", announcementZhCN],
     ["broker-api/corporate-action.zh-CN.yml", corporateActionZhCN],
     ["broker-api/reports.zh-CN.yml", reportsZhCN],
+    ["broker-api/broker-management.zh-CN.yml", brokerMgmtZhCN],
     ["broker-api/risk-control.zh-CN.yml", riskControlZhCN],
     ["broker-api/virtual-assets.zh-CN.yml", virtualAssetsZhCN],
     ["broker-api/fund.zh-CN.yml", fundZhCN],
@@ -208,6 +216,7 @@ const domainDocuments = {
     ["broker-api/announcement.zh-HK.yml", announcementZhHK],
     ["broker-api/corporate-action.zh-HK.yml", corporateActionZhHK],
     ["broker-api/reports.zh-HK.yml", reportsZhHK],
+    ["broker-api/broker-management.zh-HK.yml", brokerMgmtZhHK],
     ["broker-api/risk-control.zh-HK.yml", riskControlZhHK],
     ["broker-api/virtual-assets.zh-HK.yml", virtualAssetsZhHK],
     ["broker-api/fund.zh-HK.yml", fundZhHK],
