@@ -7,9 +7,9 @@ description: Android WhaleAppSDK 完整接入与 API 文档
 ## 1. 系统要求 {/* system-requirements */}
 
 - **Min Android SDK**：24
-- **Target Android SDK**：35
+- **Target Android SDK**：36
 - **JDK**：17+
-- **Kotlin**：1.8.22+
+- **Kotlin**：1.9.22+
 - **AGP**：8.5.2+
 - **Gradle**：8.7+
 - **架构支持**：arm64-v8a、armeabi-v7a
@@ -27,12 +27,12 @@ apply from: "${project.file('LBWhaleAppSDK/whale-sdk-config.gradle')}"
 ```
 
 ### 2.1 ARouter 预编译优化（必须开启） {/* arouter-precompilation */}
-SDK 内部使用 ARouter 进行路由，如**未开启**预编译优化将会**导致 init 方法耗时大幅度增加**，请在项目级别的 `build.gradle` 中添加如下插件：
+SDK 内部使用 ARouter 进行路由，如**未开启**预编译优化将会**导致首次启动 SDK 的耗时大幅度增加**，请在项目级别的 `build.gradle` 中添加如下插件：
 ```groovy
 buildscript {
     dependencies {
-        //路径请根据 LBWhaleAppSDK 实际存放位置调整
-        classpath files('./../LBWhaleAppSDK/libs/lb-arouter-register-1.1.4.jar')
+        //以 LBWhaleAppSDK 放在 app 目录下为例，路径相对项目根目录，请根据实际存放位置调整
+        classpath files('./app/LBWhaleAppSDK/libs/lb-arouter-register-1.1.4.jar')
     }
 }
 ```
@@ -43,8 +43,8 @@ plugins {
 }
 ```
 
-### 2.2 Kapt 和 Databinding {/* kapt-and-data-binding */}
-SDK 需要开启 Kapt 和 DataBinding 支持，如原有项目已开启可跳过该步骤，否则请按如下方式开启。
+### 2.2 Kapt {/* kapt-and-data-binding */}
+SDK 需要开启 Kapt 支持，如原有项目已开启可跳过该步骤，否则请按如下方式开启。
 
 项目级别的 `build.gradle` 中添加下列代码
 ```groovy
@@ -56,31 +56,37 @@ App 级别的 `build.gradle` 中添加下列代码
 plugins {
     id("org.jetbrains.kotlin.kapt")
 }
-android {
-    buildFeatures {
-        viewBinding = true
-        dataBinding = true
-    }
-}
 ```
 
-### 2.3 R8 编译配置 {/* r8-configuration */}
-打包 App 时，需要使用 R8 的兼容模式，否则会导致 SDK 内部出现异常。 在项目根目录的 `gradle.properties` 中进行如下配置。
-```agsl
-android.enableR8.fullMode=false
+DataBinding 与 ViewBinding 已在 `whale-sdk-config.gradle` 中开启，无需另行配置。
+
+### 2.3 大屏设备上的方向锁定（targetSdk 36 及以上） {/* large-screen-orientation */}
+
+SDK 页面均为竖屏，运行时通过 `setRequestedOrientation()` 锁定方向。从 targetSdk 36 起，系统在屏幕宽度 ≥ 600dp 的设备（平板、展开状态的折叠屏）上会忽略方向锁定，SDK 页面会随设备旋转；部分页面布局尚未适配横屏，可能出现变形。
+
+如果 Broker App 的 targetSdk ≥ 36，且需要在大屏设备上保持竖屏，请在 `AndroidManifest.xml` 的 `<application>` 下声明：
+
+```xml
+<property
+    android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+    android:value="true" />
 ```
 
-## 3. 初始化 SDK {/* initialize-sdk */}
+该声明作用于整个 App，也会影响 Broker App 自身页面在大屏上的行为，因此由 Broker App 决定是否开启，SDK 不代为声明。从 Android API 37 起，该兼容开关将失效。
 
-在 `Application onCreate` 中调用 SDK 的 Init 方法进行必要资源的初始化准备，请在主线程调用该方法。
+### 2.4 多语言资源（AAB 语言拆分） {/* language-resources */}
+
+`whale-sdk-config.gradle` 已设置 `android { bundle { language { enableSplit = false } } }`，请勿在 `build.gradle` 中改回 `true`。开启语言拆分后，通过 Google Play 安装时只会安装设备语言列表中包含的语言包；SDK 语言与设备语言不一致时（例如设备语言只有俄语、SDK 语言设为 `EN`），SDK 页面文案会显示为简体中文，与服务端返回的内容混排。
+
+该设置作用于整个 App，Broker App 自身的多语言资源也会打进 base 包，下载体积会相应增加。如果 `enableSplit` 被改回开启，`whale-sdk-config.gradle` 会在构建时报错并中断构建，错误信息以 `[LBWhaleAppSDK]` 开头。
+
+## 3. 开启调试日志（可选） {/* initialize-sdk */}
+
+SDK 的初始化已并入 `startWithConfig`，无需单独初始化。接入调试期间如需查看 SDK 内部日志，可在启动 SDK 时传入 `debug = true`（见 [启动 SDK](#start-sdk)）。该参数仅在进程内首次启动时生效，发布版本请去掉。
 
 ```kotlin
-LBWhaleApp.init(application, debug = false)
+LBWhaleApp.startWithConfig(application, config, debug = true)
 ```
-
-`debug` 参数控制是否启用调试日志，默认为 `false`。
-
-ps: 如未开启 ARouter 预编译优化，该方法耗时将会大幅度增加
 
 ## 4. 配置推送 {/* configure-push */}
 
@@ -90,9 +96,9 @@ ps: 如未开启 ARouter 预编译优化，该方法耗时将会大幅度增加
 
 SDK 内置阿里云推送，相关的业务推送可通过该渠道推送至客户端进行处理。
 
-当收到推送时应用处于前台会显示**应用内通知**，当应用处于后台时则会显示**系统通知栏通知**。
+收到推送时，若 SDK 已启动且应用处于前台，会显示**应用内通知**；其他情况显示**系统通知栏通知**。推送通道在 SDK 启动成功后注册。
 
-如需使用内置阿里云推送功能请在 SDK 初始化之后调用下面方法， `LBWhaleApp.pushService.init(application, pushConfig)` 需要在主线程调用。
+如需使用内置阿里云推送功能，请在 `LBWhaleApp.startWithConfig` **之前**调用下面方法，`LBWhaleApp.pushService.init(application, pushConfig)` 需要在主线程调用。SDK 启动成功时才会注册推送通道，且仅在推送服务已初始化时注册；在启动成功后才初始化推送服务，推送通道将不会注册。
 ```kotlin
 val notificationConfig = NotificationConfig(
     notificationIcon = R.mipmap.logo_notification,
@@ -108,7 +114,7 @@ val pushConfig = LBWhalePushConfig.Builder()
     .notificationConfig(notificationConfig)
     .pushCallback(object : LBWhalePushCallback {
         override fun onNotificationOpened(title: String, summary: String, extMap: Map<String, String>) {
-          //当通知栏通知被点击后触发该回调，需要在此判断 SDK 是否正在运行
+          //用户点击 SDK 推送的系统通知或弹窗通知后触发该回调，需要在此判断 SDK 是否正在运行
           //然后调用 handleNotificationOpened 方法处理点击事件, 实现页面跳转
           if (LBWhaleApp.isStarted()) {
             LBWhaleApp.pushService.handleNotificationOpened(title, summary, extMap)
@@ -157,11 +163,9 @@ class DemoFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     logger.i("onMessageReceived:${message.messageId}")
     //SDK 阿里云推送投递到 FCM  的消息会携带 payload 字段，可以根据这个特征判断 FCM 此处收到的消息来源
-    //如存在 payload 内容，需将其传递给 SDK 进行处理
-    val msg = message.getData()["payload"]
-    if(msg.isNotEmpty()){
-      LBWhaleApp.pushService.onThirdPushMsg(this,LBWhalePushService.ThirdPush.FCM, msg)
-    }
+    //将 payload 传递给 SDK 处理，payload 为空时 SDK 不做处理
+    val msg = message.data["payload"]
+    LBWhaleApp.pushService.onThirdPushMsg(this, LBWhalePushService.ThirdPush.FCM, msg)
   }
 }
 ```
@@ -193,7 +197,18 @@ when (val result = LBWhaleApp.pushService.handleNotificationOpened(messageJson))
 }
 ```
 
-`cause` 可能为 `NotInitialized`、`UnrecognizedPushMessage`、`MissingPushLink` 或 `InternalError`。
+`cause` 可能为 `NotInitialized`、`UnrecognizedPushMessage`、`MissingPushLink` 或 `InternalError`。建议先判断结果，再决定是否走 Broker App 自己的兜底展示。
+
+#### 4.2.1 刷新消息未读数 {/* refresh-unread-message-count */}
+
+走 Broker 自有渠道时，SDK 收不到推送，首页右上角消息中心的未读角标不会自动更新。收到 Whale 消息后，如果没有调用 `handleNotificationReceived` 展示通知（包括系统通知权限关闭的情况），请调用以下方法通知 SDK 刷新未读数：
+
+```kotlin
+LBWhaleApp.pushService.refreshUnreadMessageCount()
+```
+
+- 无返回值、无回调，可在任意线程调用。
+- SDK 未启动时调用不做任何事。
 
 ### 4.3 通知事件处理 {/* notification-event-handling */}
 #### 4.3.1 通知展示 {/* notification-display */}
@@ -218,39 +233,32 @@ when (val result = LBWhaleApp.pushService.handleNotificationOpened(messageJson))
 在打开 SDK 页面前请先启动 SDK
 
 ```kotlin
-//extraCustomConfig 为 SDK 额外配置，请参考本文档结构进行配置
-val cryptoFont = Typeface.createFromAsset(FApp.getResources().assets, "Crypto.ttf")
-val extraConfigMap = mapOf(
-    //设置彩蛋面板是否开启（用于展示 SDK 内部调试信息的隐藏入口，true/开启，false/关闭）
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_DEBUG_EGG to true,
+import com.longbridge.android.app.sdk.*   //LBWhaleApp、LBWhaleAppConfig 及各枚举
+import com.longbridge.core.config.*       //LBWhaleAppExtraConfig、LBWhaleAppConfigMultilingual、LBWhaleAppConfigThemeColor 等配置类
+
+//extraCustomConfig 为 SDK 额外配置，可配置项见 LBWhaleAppExtraConfig
+val cryptoFont = Typeface.createFromAsset(application.assets, "Crypto.ttf")
+val extraCustomConfig = LBWhaleAppExtraConfig().apply {
+    //是否禁用调试彩蛋面板（展示 SDK 内部调试信息的隐藏入口），true 为禁用，默认 false
+    debugEggDisable = true
     //设置字体
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_FONT_CRYPTO to cryptoFont,
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED to cryptoFont,
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED_BOLD to cryptoFont,
-    //设置 Tips 背景色
-    ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR to mapOf(
-        ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PUSH_TIP_VIEW to mapOf(
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_BACKGROUND to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#FFFFFF",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#000000",
-            ),
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_TITLE to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#000000",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#FFFFFF",
-            ),
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_CONTENT to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#000000",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#FFFFFF",
-            ),
-            ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_PTV_DEFAULT_ICON to mapOf(
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_LIGHT to "#000000",
-                ExtraCustomConfigKey.LB_APPSDK_CONFIG_KEY_COLOR_DARK to "#FFFFFF",
-            ),
-        )
-    )
-)
+    font = LBWhaleAppExtraConfig.Font().apply {
+        fontCrypto = cryptoFont
+        fontMonospaced = cryptoFont
+        fontMonospacedBold = cryptoFont
+    }
+    //设置 Tips 配色。只需配置 default 项，未单独指定的具体项会继承它
+    color = LBWhaleAppExtraConfig.Color().apply {
+        pushTipView = LBWhaleAppExtraConfig.Color.PushTipView().apply {
+            defaultBackground = LBWhaleAppConfigThemeColor("#FFFFFF".toColorInt(), "#000000".toColorInt())
+            defaultTitle = LBWhaleAppConfigThemeColor("#000000".toColorInt(), "#FFFFFF".toColorInt())
+            defaultContent = LBWhaleAppConfigThemeColor("#000000".toColorInt(), "#FFFFFF".toColorInt())
+            defaultIcon = LBWhaleAppConfigThemeColor("#000000".toColorInt(), "#FFFFFF".toColorInt())
+        }
+    }
+}
 val config = LBWhaleAppConfig(
-    appName = LBWhaleAppConfigName(en = "Your_AppName"), //app名称，支持中英繁
+    appName = LBWhaleAppConfigMultilingual(en = "Your_AppName"), //app名称，支持中英繁
     appKey = "LB_appKey",
     appSecret = "LB_appSecret",
     appId = "LB_appId",
@@ -259,13 +267,13 @@ val config = LBWhaleAppConfig(
     theme = LBWhaleAppConfigTheme.AUTO, // 主题：AUTO、LIGHT、DARK
     language = LBWhaleAppConfigLanguage.EN, // 显示语言：EN、ZH_CN、ZH_HK
     priceColor = LBWhaleAppConfigPriceColor.FOLLOW_USER_SETTING, //配置红涨绿跌颜色
-    extraCustomConfig = extraConfigMap, //extraCustomConfig 为 SDK 额外配置
+    extraCustomConfig = extraCustomConfig, //extraCustomConfig 为 SDK 额外配置
     env = LBWhaleAppConfigEnv.PROD //配置运行环境，默认为 PROD
 )
 LBWhaleApp.startWithConfig(application, config)
 ```
 
-SDK 启动为异步，启动结果将通过 [Callback](#implement-callback) 进行回调通知
+SDK 启动包含同步与异步两部分，启动结果将通过 [Callback](#implement-callback) 进行回调通知。如未开启 ARouter 预编译优化，首次启动时同步部分的耗时会大幅增加，非首次启动无明显变化。
 
 <Warning>
 只使用项目交付的环境与凭证。不要把真实的 `appSecret`、`token`、`refreshToken` 硬编码进代码仓库。
@@ -273,15 +281,16 @@ SDK 启动为异步，启动结果将通过 [Callback](#implement-callback) 进�
 
 ## 6. 实现 Callback 方法 {/* implement-callback */}
 
-`LBWhaleApp.callback` 需要在调用 `startWithConfig` 之前赋值。
+`LBWhaleApp.callback` 需要在调用 `startWithConfig` 之前赋值。所有回调均在主线程触发。
 
 ```kotlin
 LBWhaleApp.callback = object : LBWhaleAppCallback {
-    //SDK 启动成功时触发，启动成功后才可调用 LBWhaleApp 的相关方法
+    //SDK 启动成功时触发，「基本使用」中 8.1–8.4 的方法须在此之后调用
     override fun onLBWhaleAppStarted() {}
 
     //SDK 启动失败，错误类型请参考错误处理章节
     //可能的错误：InvalidConfig / InvalidAppKey / InvalidAppSecret / InvalidToken / TokenExpired / RefreshTokenExpired / RequestFailed / SyncAccountFailed
+    //SDK 不处于 IDLE 状态时重复调用 startWithConfig，或 SDK 初始化失败时，返回 RuntimeException
     override fun onLBWhaleAppStartFailed(error: Exception) {
         reportSanitized(error)
         when (error) {
@@ -298,22 +307,29 @@ LBWhaleApp.callback = object : LBWhaleAppCallback {
         }
     }
 
-    //运行期间发生错误，错误类型请参考下方错误处理
+    //运行期间发生错误，错误类型请参考错误处理章节
     //可能的错误：
-    //  - RefreshTokenExpired: 运行期间后端（refresh token 过期），需要业务方处理 SDK 注销和重新启动
-    //  - NotInitialized: 在 SDK 未启动（status != STARTED）时调用了 pushUrl / changeTheme / changeLanguage / changePriceColor 等需要先 start 的方法
-    //注：refresh_token 失效时先触发 onLBWhaleAppRefreshTokenExpired；若未恢复，则会调用本方法抛出 RefreshTokenExpired 错误
+    //  - RefreshTokenExpired: 登录态失效（token 无效、refresh token 过期、账号在其他设备登录）且无法续期，
+    //    请调用 logoutAndDestroy 后重新获取 token 再启动 SDK
+    //  - NotInitialized: 在 SDK 未启动（status != STARTED）时调用了 pushUrl / changeTheme / changeLanguage / changePriceColor
+    //  - 其他 Exception: pushUrl、finishAllActivities、logoutAndDestroy 执行过程中抛出的异常
     override fun onLBWhaleAppRunInError(error: Exception) {}
 
-    //SDK 自动续期成功后的通知；凭证有效性和后续续期仍由 SDK 管理
+    //SDK 内部 token 更新后的通知（自动续期成功，或经 onLBWhaleAppRefreshTokenExpired 回传了新 token）；
+    //凭证有效性和后续续期仍由 SDK 管理
     override fun onLBWhaleAppTokenChanged(token: String, refreshToken: String) {}
 
-    //SDK 请求跳转其他路由时触发，可在此解析 URL 并交给 Broker App 路由；该 URL 由 Broker 在服务端配置
+    //SDK 遇到自身无法打开的链接时触发（非 lb://page 路由、非 http/https 链接，如 Broker 在服务端配置的 Broker App 页面链接），
+    //可在此解析 URL 并交给 Broker App 路由
     override fun onWhaleAppSdkOpenUrlRequested(url: String) {}
+
+    //SDK 埋点事件转发（可选），Broker App 可在此接入自有数据分析平台
+    override fun onLBWhaleAppAnalyticsEvent(eventName: String, properties: JSONObject) {}
 
     //token 与 refresh_token 均无法续期时触发。
     //默认实现会放弃重试，随后进入不可恢复的鉴权失败流程；Broker App 应销毁 SDK 并返回登出状态。
-    //仅当项目另有约定并能取得一组全新的客户凭证时，才调用 resolver.resolve(newToken, newRefreshToken)。
+    //仅当项目另有约定并能取得一组全新的 Client 凭证时，才调用 resolver.resolve(newToken, newRefreshToken)。
+    //该回调在主线程触发，如需获取新凭证请异步进行，不要在回调内同步发起网络请求。
     override fun onLBWhaleAppRefreshTokenExpired(resolver: LBWhaleAppRefreshTokenResolver) {
         resolver.resolve("", "")
     }
@@ -332,7 +348,7 @@ LBWhaleApp.callback = object : LBWhaleAppCallback {
 
 WhaleAppSDK 在内部完成凭证的校验与续期。Broker App 只需在启动时提供初始的 `token` 与 `refreshToken`，不需要调用 check token 或 refresh token 接口。
 
-`onLBWhaleAppRefreshTokenExpired` 是常规续期失败后的兜底回调。上面的默认实现会放弃重试，随后运行时错误回调会抛出 `RefreshTokenExpired`，Broker App 据此销毁 SDK 并返回登出状态。仅当项目另有约定、且 Broker 能取得一组全新的客户凭证时，才通过 resolver 返回新凭证。
+`onLBWhaleAppRefreshTokenExpired` 是常规续期失败后的兜底回调。上面的默认实现会放弃重试，随后运行时错误回调会抛出 `RefreshTokenExpired`，Broker App 据此销毁 SDK 并返回登出状态。仅当项目另有约定、且 Broker 能取得一组全新的客户凭证时，才通过 resolver 返回新凭证。等待 resolver 的超时窗口默认 30 秒，可通过 `LBWhaleAppExtraConfig.refreshTokenResolverTimeout` 调整，见 [LBWhaleAppRefreshTokenResolver](#refresh-token-resolver)。
 
 <Note>
 正常情况下，WhaleAppSDK 自动完成 token 校验与续期，Broker App 不调用 check token 或 refresh token 接口。`onLBWhaleAppRefreshTokenExpired` 是极低概率异常的兜底扩展点，不应被实现为常规刷新流程。
@@ -345,7 +361,7 @@ WhaleAppSDK 在内部完成凭证的校验与续期。Broker App 只需在启动
 - **进入 SDK**：打开第一个 SDK 页面时触发（存活 SDK 页面数 0 → 1）。
 - **退出 SDK**：关闭所有 SDK 页面时触发（存活 SDK 页面数 1 → 0）。
 - 判定按页面"是否存在"（onCreate / onDestroy），而非前后台可见性：App 切到后台但 SDK 页面仍存活，不算退出。
-- SDK 销毁（`logoutAndDestroy`）时若仍停留在 SDK 页面，会补发一次退出回调。
+- 调用 `logoutAndDestroy` 时若仍停留在 SDK 页面，SDK 关闭这些页面后会触发一次退出回调，该回调在 `logoutAndDestroy` 返回之后异步到达。
 - 两个回调均在主线程触发，可直接操作 UI。接口方法均有默认空实现，可只实现关心的方法。
 
 ```kotlin
@@ -361,7 +377,7 @@ LBWhaleApp.uiCallback = object : LBWhaleAppUICallback {
 ## 8. 基本使用 {/* basic-usage */}
 
 <Warning>
-请仅在 SDK 初始化成功后调用以下方法。
+8.1–8.4 的方法请在 SDK 启动成功（收到 `onLBWhaleAppStarted` 回调）后调用，否则会通过 `onLBWhaleAppRunInError` 返回 `NotInitialized`。
 </Warning>
 
 ### 8.1 页面路由使用 {/* page-routing */}
@@ -400,7 +416,17 @@ LBWhaleApp.changeLanguage(LBWhaleAppConfigLanguage.EN)
 LBWhaleApp.changePriceColor(LBWhaleAppConfigPriceColor.RED_UP_GREEN_DOWN)
 ```
 
-### 8.5 登出并销毁 SDK {/* logout-and-destroy-sdk */}
+### 8.5 关闭所有 SDK 页面 {/* close-all-sdk-pages */}
+
+关闭当前任务栈内的所有 SDK 页面，Broker App 自身的页面不受影响。适用于把用户退回 Broker App 界面、但不销毁 SDK 的场景。
+
+```kotlin
+LBWhaleApp.finishAllActivities()
+```
+
+登出场景直接调用 [登出并销毁 SDK](#logout-and-destroy-sdk)，无需先调用本方法。
+
+### 8.6 登出并销毁 SDK {/* logout-and-destroy-sdk */}
 
 登出并销毁 SDK，释放内存与网络请求。
 
@@ -408,9 +434,9 @@ LBWhaleApp.changePriceColor(LBWhaleAppConfigPriceColor.RED_UP_GREEN_DOWN)
 LBWhaleApp.logoutAndDestroy()
 ```
 
-在用户登出、切换账号，或 SDK 报告不可恢复的鉴权失败时调用。该方法会关闭 SDK 页面、停止 SDK 活动并清除当前启动配置。
+在用户登出、切换账号，或 SDK 报告不可恢复的鉴权失败时调用。该方法会关闭 SDK 页面、停止 SDK 活动并清除当前启动配置，重新启动时需要重新传入配置。
 
-### 8.6 SDK 内 H5 调用 Broker App 原生能力 {/* h5-source-app-bridge */}
+### 8.7 SDK 内 H5 调用 Broker App 原生能力 {/* h5-source-app-bridge */}
 
 SDK 内的 H5 页面可以调用 Broker App 提供的原生能力，例如 Broker App 自有的分享短链。链路为：H5 调用 SDK 的 `lbCallSourceApp`，SDK 补上当前页面 URL 后回调 `onLBWhaleAppSourceAppAPIRequested`，Broker App 执行对应原生能力并经 `resolver` 回传，SDK 再把结果原样透传给 H5。
 
@@ -449,6 +475,7 @@ LBWhaleApp.callback = object : LBWhaleAppCallback {
 - 该回调固定在主线程触发，Broker App 应快速返回、不要阻塞；`resolver` 必须调用且仅调用一次，任意线程均可，SDK 内部切回主线程后透传给 H5。重复回调会被丢弃。
 - SDK 不做超时兜底，超时由 H5 自行控制。Broker App 的流程无法给出结果时也要回调一次（`code` 用 3 表示未知错误），否则 H5 会一直等到自己超时。
 - 未实现该方法或未给 `LBWhaleApp.callback` 赋值，都视为未接入该能力，H5 侧统一收到桥接层失败（`status=false`、`code=-1`、`error="客户端未实现"`），与 iOS 未实现对应 delegate 方法时一致。
+- `data` 必须能转换为 JSON（`JSONObject`、`JSONArray`、`Map`、`List` 或基本类型）。自定义类对象无法转换，H5 侧会收到桥接层失败（`code=-1`）。
 - `code`、`message`、`data` 的语义完全由 Broker App 与 H5 约定，SDK 原样透传。下表是 Broker App 侧的错误码，成功时的取值由 Broker App 与 H5 自行约定；它与 SDK 回给 H5 的桥接层错误码是两套独立编码空间，互不复用。
 
 |code|含义|触发场景|
@@ -464,23 +491,29 @@ LBWhaleApp.callback = object : LBWhaleAppCallback {
 | `LBWhaleAppError` | 触发场景 | 建议处理 |
 | --- | --- | --- |
 | `InvalidConfig(field)` | 启动时必填字段为空 | 修正接入配置后重新启动 |
-| `NotInitialized` | 启动成功前调用了依赖 SDK 状态的方法 | 等待 `onLBWhaleAppStarted` 后再调用 |
+| `NotInitialized` | 启动成功前调用了 `pushUrl` / `changeTheme` / `changeLanguage` / `changePriceColor`（经 `onLBWhaleAppRunInError` 返回），或推送处理方法（经返回值返回） | 等待 `onLBWhaleAppStarted` 后再调用 |
 | `SyncAccountFailed` | 启动过程中同步账户信息失败 | 检查网络后重新启动 SDK |
 | `InvalidAppKey` / `InvalidAppSecret` | 项目凭证被服务端拒绝 | 核对项目交付的配置 |
 | `InvalidToken` / `TokenExpired` | 传入的初始客户凭证无效 | 重新获取一组新的登录会话 |
 | `RefreshTokenExpired` | 会话无法续期 | 销毁 SDK 并返回登出状态 |
-| `RequestFailed(message, code)` | 其他网络请求失败 | 记录脱敏后的 code 与 message，按项目重试策略处理 |
-| `UnrecognizedPushMessage` | 消息不是 Whale 推送消息 | 交由 Broker App 自行处理 |
-| `MissingPushLink` | 是 Whale 消息但解析后无跳转路由 | 不执行跳转，上报脱敏后的元信息 |
-| `InternalError(cause)` | 路由或 SDK 操作中的未预期异常 | 通过项目监控上报脱敏后的堆栈 |
+| `RequestFailed(message, code)` | 其他网络请求失败 | 记录脱敏后的 `code`、`businessCode`、`failedUrl` 与 message，按项目重试策略处理 |
+| `UnrecognizedPushMessage` | 消息不是 Whale 推送消息（缺少 `lb_push_from`，或 JSON 重载中解析不出 `user_info`） | 交由 Broker App 自行处理 |
+| `MissingPushLink` | 是 Whale 消息但缺少 `link` 字段 | 不执行跳转，上报脱敏后的元信息 |
+| `InternalError(cause)` | 推送处理方法执行中的未预期异常 | 通过项目监控上报脱敏后的堆栈 |
+
+所有 `LBWhaleAppError` 都带有 `failedUrl`：请求类错误为失败请求的 `scheme://host` 加路径（不含 query），其他错误为 `null`。
 
 ```kotlin
 sealed class LBWhaleAppError(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    //失败请求的 scheme://host + 路径（不含 query），非请求类错误为 null
+    var failedUrl: String?
+
     //SDK Configuration Errors
     //调用 startWithConfig 时如果必要参数为空将通过 onLBWhaleAppStartFailed 返回该异常，请检查启动参数内容
     class InvalidConfig(field: String) : LBWhaleAppError("Invalid SDK config field: $field")
 
-    //调用 SDK 方法时如果还未启动 SDK 将会通过 onLBWhaleAppRunInError 返回该异常，请先启动 SDK 再进行相关方法调用
+    //SDK 未启动时调用 pushUrl / changeTheme / changeLanguage / changePriceColor，将通过 onLBWhaleAppRunInError 返回该异常
+    //SDK 未启动时调用 pushService.handleNotificationReceived / handleNotificationOpened，通过返回值 LBWhaleAppResult.Error 返回该异常
     object NotInitialized : LBWhaleAppError("SDK not initialized")
 
     //SDK 启动过程中获取账户信息失败时通过 onLBWhaleAppStartFailed 返回该异常，可尝试更换网络或直接重新启动 SDK
@@ -494,21 +527,26 @@ sealed class LBWhaleAppError(message: String, cause: Throwable? = null) : Except
     object TokenExpired : LBWhaleAppError("Access token has expired")
 
     //调用 startWithConfig 时如果传入的 Refresh Token 无效将会在 onLBWhaleAppStartFailed 回调中返回该异常，请重新获取相关 token 后再次启动 SDK
-    //如在 onLBWhaleAppRunInError 回调中收到该异常说明账号在其他设备进行了登录，请调用 logoutAndDestroy 登出 SDK，在重新获取相关 token 后可再次启动 SDK
+    //如在 onLBWhaleAppRunInError 回调中收到该异常，说明登录态已失效且无法续期（token 无效、refresh token 过期或账号在其他设备登录），
+    //请调用 logoutAndDestroy 登出 SDK，在重新获取相关 token 后可再次启动 SDK
     object RefreshTokenExpired : LBWhaleAppError("Refresh token has expired")
 
     //Network Request Errors
     //调用 startWithConfig 时如果发生其他网络请求错误将通过 onLBWhaleAppStartFailed 返回该异常，可尝试更换网络或直接重新启动 SDK
-    class RequestFailed(message: String, val code: Int) : LBWhaleAppError("Request failed (code $code): $message")
+    //code：HTTP 状态非 200 时为 HTTP 状态码，否则为业务错误码，请求异常时为 -1
+    class RequestFailed(message: String, val code: Int) : LBWhaleAppError("Request failed (code $code): $message") {
+        var businessCode: Int   //响应体中的业务错误码，取不到时为 0
+    }
 
     //Push Message Errors
-    //调用 LBWhaleApp.pushService.handleNotificationOpened 处理消息时如果检测到非 LB 消息则会返回该错误
+    //调用 pushService.handleNotificationReceived / handleNotificationOpened 时，消息不是 LB 推送消息
+    //（缺少 lb_push_from 字段，或 json 重载中解析不出 user_info）将返回该错误
     object UnrecognizedPushMessage : LBWhaleAppError("Unrecognized push message format")
 
-    //调用 LBWhaleApp.pushService.handleNotificationOpened 时，LB 推送消息但解析后跳转 link 为空将返回该错误
+    //调用 pushService.handleNotificationOpened 时，LB 推送消息中缺少 link 字段将返回该错误
     object MissingPushLink : LBWhaleAppError("Push message missing link")
 
-    //SDK 内部未预期异常的统一包装，cause 字段保留原始 Throwable，可用于上报堆栈
+    //pushService.handleNotificationReceived / handleNotificationOpened 执行中出现的未预期异常，cause 字段保留原始 Throwable，可用于上报堆栈
     class InternalError(cause: Throwable, message: String? = cause.message)
         : LBWhaleAppError(message ?: "Internal SDK error", cause)
 }
@@ -529,6 +567,8 @@ SDK 内部对部分开源第三方库进行了定制、修复或升级。当 Bro
 | `com.github.barteksc:android-pdf-viewer` | [AndroidPdfViewerV2](https://github.com/barteksc/AndroidPdfViewerV2)、[PdfiumAndroid](https://github.com/meganz/PdfiumAndroid) |
 | `com.zhihu.android:matisse` | [Matisse](https://github.com/zhihu/Matisse) |
 | `com.contrarywind:Android-PickerView` | [Android-PickerView](https://github.com/Bigkoo/Android-PickerView) |
+| `com.contrarywind:wheelview` | [Android-PickerView](https://github.com/Bigkoo/Android-PickerView) |
+| `cn.bingoogolapple:bga-qrcode-zxing` | [BGAQRCode-Android](https://github.com/bingoogolapple/BGAQRCode-Android) |
 | `skin.support:skin-support` | [Android-skin-support](https://github.com/ximsfei/Android-skin-support) |
 | `com.github.tbruyelle:rxpermissions` | [RxPermissions](https://github.com/tbruyelle/RxPermissions) |
 | `com.github.gzu-liyujiang` | [Android_CN_OAID](https://github.com/gzu-liyujiang/Android_CN_OAID) |
@@ -540,6 +580,28 @@ implementation("xxxxxxxxxx") {
     exclude group: "xxxxx", module: "xxxxxx"
 }
 ```
+
+### LiveEventBus {/* live-event-bus */}
+
+SDK 内部使用长桥维护的 LiveEventBus 分叉版（包名 `com.longbridge.liveeventbus`，已关闭跨进程通信），以本地 aar 随 SDK 分发，`whale-sdk-config.gradle` 已自动引入。
+
+- Broker App 依赖原版 LiveEventBus 且不需要跨进程通信时，可移除原有的 `com.github.michaellee123:LiveEventBus` 依赖，并将代码中的 `com.jeremyliao.liveeventbus` 改为 `com.longbridge.liveeventbus`。
+- Broker App 依赖原版 LiveEventBus 且需要跨进程通信时，需保留 `com.github.michaellee123:LiveEventBus` 依赖。
+
+### Protobuf 运行时（javalite） {/* protobuf-javalite */}
+
+SDK 在 `whale-sdk-config.gradle` 中声明标准坐标 `com.google.protobuf:protobuf-javalite:4.28.3`，与 Broker App 共用同一份运行时。请注意以下三点：
+
+- **最低版本为 `protobuf-javalite:4.28.3`**。Gradle 会自动选取 Broker App 与 SDK 之间的最高版本，通常无需配置。**建议不要锁定版本**；如必须使用 `force` 或 `strictly`，锁定值需同时 ≥ `4.28.3` 且 ≥ Broker App 自身的 protoc 版本。运行时版本低于生成代码版本时，会在收到报文时抛出 `StringIndexOutOfBoundsException` 等异常，而不是在启动时报错。
+- **不要引入完整版 `protobuf-java`**。它与 javalite 的包名完全相同，但属于不同制品，Gradle 无法收敛，会直接因 `Duplicate class com.google.protobuf.*` 构建失败。如被某条依赖链间接引入，请排除：
+
+  ```groovy
+  implementation("xxxxxxxxxx") {
+      exclude group: "com.google.protobuf", module: "protobuf-java"
+  }
+  ```
+
+- **混淆无需配置**。javalite 通过字段名反射读写生成类，相关 keep 规则已随 `libs/libpb-x.y.z.aar` 的 `proguard.txt` 由 AGP 自动合并，无需在 `proguard-rules.pro` 中添加 protobuf 相关规则。
 
 ## 11. API 文档 {/* api-reference */}
 
@@ -557,14 +619,22 @@ var uiCallback: LBWhaleAppUICallback?
 //SDK 内置的推送服务实例
 val pushService: LBWhalePushService
 
-//初始化 SDK，debug 参数控制是否启用调试日志
-fun init(application: Application, debug: Boolean = false)
+//当前启动配置，只读；startWithConfig 配置校验通过后赋值，logoutAndDestroy 后为 null
+val config: LBWhaleAppConfig?
+
+//定制多语言文案覆盖，key 为与 SDK 约定的文案标识；仅对本次启动有效，logoutAndDestroy 后清空，
+//需在每次启动前设置；重复调用整表替换
+fun setCustomOverridesText(overrides: Map<String, LBWhaleAppConfigMultilingual>)
 
 //启动 SDK（异步），启动结果通过 LBWhaleAppCallback 回调
-fun startWithConfig(application: Application, config: LBWhaleAppConfig)
+//debug 开启 SDK 内部日志，仅在进程内首次启动时生效，发布版本请勿开启
+fun startWithConfig(application: Application, config: LBWhaleAppConfig, debug: Boolean? = null)
 
 //登出并销毁 SDK，释放内存与网络请求
 fun logoutAndDestroy()
+
+//关闭当前任务栈内所有 SDK 页面，不影响 Broker App 自身页面
+fun finishAllActivities()
 
 //跳转到路由页面
 fun pushUrl(uriString: String, bundle: Bundle? = null, flags: Int? = null)
@@ -581,7 +651,7 @@ fun changePriceColor(priceColor: LBWhaleAppConfigPriceColor)
 //判断 SDK 是否已启动（status == STARTED）
 fun isStarted(): Boolean
 
-//获取 SDK 当前状态（IDLE / STARTING / STARTED / RELEASING 等）
+//获取 SDK 当前状态，取值为 Status.IDLE / STARTING / STARTED / RELEASING
 fun getStatus(): Status
 
 //获取 SDK 版本号（含 git commit id）
@@ -608,6 +678,8 @@ fun onThirdPushMsg(context: Context, thirdPush: ThirdPush, msg: String?)
 
 //解析通知消息并展示应用内通知（Broker 自有渠道收到消息后调用）
 //返回值为 LBWhaleAppResult<Unit>，LBWhaleAppResult.Error 时 cause 可能为 NotInitialized（SDK 未启动）/ UnrecognizedPushMessage（非 LB 推送消息）/ InternalError（内部未预期异常）
+//以下情况返回 Ok 但不展示通知：系统通知权限关闭；消息 message_type 为 order-done / order-part-done / disable_show_message_when_app_in_foreground
+//callback 传 null 时由 SDK 处理通知点击跳转，传入实现则把跳转 url 交回 Broker App
 fun handleNotificationReceived(
     title: String,
     summary: String,
@@ -625,8 +697,9 @@ fun handleNotificationReceived(
 //返回 LBWhaleAppResult<Unit>，LBWhaleAppResult.Error 时 cause 可能为：
 //  - LBWhaleAppError.NotInitialized          : SDK 未启动（应先调用 LBWhaleApp.startWithConfig）
 //  - LBWhaleAppError.UnrecognizedPushMessage : extMap 中缺少 lb_push_from 字段，说明该消息并非来自 LB 推送体系
-//  - LBWhaleAppError.MissingPushLink         : LB 推送消息但解析后跳转 link 为空
+//  - LBWhaleAppError.MissingPushLink         : LB 推送消息但 extMap 中缺少 link 字段
 //  - LBWhaleAppError.InternalError           : 路由 / 埋点等过程中抛出的未预期异常的兜底包装
+//callback 传 null 时由 SDK 调用 pushUrl 完成跳转，传入实现则把跳转 url 交回 Broker App
 fun handleNotificationOpened(
     title: String,
     summary: String,
@@ -640,13 +713,19 @@ fun handleNotificationOpened(
     callback: NotificationRouterCallback? = null
 ): LBWhaleAppResult<Unit>
 
+//通知 SDK 刷新首页消息未读数（Broker 自有渠道收到消息、未调用 handleNotificationReceived 时调用）
+//任意线程可调用；SDK 未启动时不做任何事
+fun refreshUnreadMessageCount()
+
 //路由回调，SDK 完成通知解析后回传最终跳转的 URL
 fun interface NotificationRouterCallback {
     fun onRouter(url: String)
 }
 
 //当前支持的第三方厂商通道
-enum class ThirdPush { FCM }
+enum class ThirdPush(val thirdTokenKeyword: String) {
+    FCM(...)
+}
 ```
 
 完整 JSON 重载会先读取 `title`、`body` 和 `user_info`，再调用对应的字段重载。两个字段重载均通过 `@JvmOverloads` 为 Java 生成重载方法。
@@ -667,43 +746,160 @@ sealed class LBWhaleAppResult<out T> {
 }
 ```
 
-Kotlin 侧提供 `onSuccess`、`onError`、`map`、`fold`、`getOrNull`、`getOrElse` 等扩展函数。
+Kotlin 侧提供 `onSuccess`、`onError`、`map`、`fold`、`getOrNull`、`getOrElse` 等扩展函数。Java 侧可用 `instanceof` 判断分支：
+
+```java
+LBWhaleAppResult<Unit> r = LBWhaleApp.pushService.handleNotificationOpened(title, summary, extMap);
+if (r instanceof LBWhaleAppResult.Error) {
+    handleError(((LBWhaleAppResult.Error) r).getCause());
+}
+```
+
+`Error.cause` 的取值为 `LBWhaleAppError` 的子类型，含义见 [错误处理](#error-handling)。
 
 ### 11.3 LBWhaleAppConfig - 启动配置 {/* startup-configuration */}
 
-SDK 配置类，用于设置 SDK 启动所需的各种参数。
+SDK 配置类，用于设置 SDK 启动所需的各种参数。`LBWhaleAppConfig` 及主题、语言、运行环境、涨跌色等枚举位于 `com.longbridge.android.app.sdk` 包；`LBWhaleAppExtraConfig`、`LBWhaleAppConfigMultilingual` 及其他配置类位于 `com.longbridge.core.config` 包。
 
 ```kotlin
-class LBWhaleAppConfig(
-    val appName: LBWhaleAppConfigName,
-    val appKey: String,
-    val appSecret: String,
-    val appId: String,
-    val token: String,
-    val refreshToken: String,
-    var theme: LBWhaleAppConfigTheme = LBWhaleAppConfigTheme.AUTO,
-    var language: LBWhaleAppConfigLanguage = LBWhaleAppConfigLanguage.EN,
-    var priceColor: LBWhaleAppConfigPriceColor = LBWhaleAppConfigPriceColor.FOLLOW_USER_SETTING,
-    val defaultAccountChannel: String = "",
-    val webDomainPrefix: String = "",
-    val extraCustomConfig: Map<String, Any>? = null,
-    val env: LBWhaleAppConfigEnv = LBWhaleAppConfigEnv.PROD
+//构造参数
+LBWhaleAppConfig(
+    appName: LBWhaleAppConfigMultilingual,
+    appKey: String,
+    appSecret: String,
+    appId: String,
+    token: String,
+    refreshToken: String,
+    theme: LBWhaleAppConfigTheme = LBWhaleAppConfigTheme.AUTO,
+    language: LBWhaleAppConfigLanguage = LBWhaleAppConfigLanguage.EN,
+    priceColor: LBWhaleAppConfigPriceColor = LBWhaleAppConfigPriceColor.FOLLOW_USER_SETTING,
+    defaultAccountChannel: String = "",
+    webDomainPrefix: String = "",
+    extraCustomConfig: LBWhaleAppExtraConfig?,   //必须显式传入，无额外配置时传 LBWhaleAppExtraConfig()
+    env: LBWhaleAppConfigEnv = LBWhaleAppConfigEnv.PROD
 )
 ```
 
-相关类型见下方 [应用名称](#application-name)、[主题模式](#theme-mode)、[显示语言](#display-language)、[运行环境](#runtime-environment) 和 [涨跌色设置](#price-color-settings)。
+相关类型见下方 [额外配置](#extra-config)、[多语言文案](#application-name)、[主题模式](#theme-mode)、[显示语言](#display-language)、[运行环境](#runtime-environment) 和 [涨跌色设置](#price-color-settings)。
 
-### 11.4 LBWhaleAppConfigName - 应用名称 {/* application-name */}
+#### LBWhaleAppExtraConfig - 额外配置 {/* extra-config */}
+
+各字段均可为空，只需赋值需要的项。
 
 ```kotlin
-data class LBWhaleAppConfigName(
-    val en: String, //英文名称
-    val zhCN: String? = null, //简中名称
-    val zhHK: String? = null //繁中名称
+class LBWhaleAppExtraConfig {
+    var font: Font?                                     //字体
+    var color: Color?                                   //配色
+    var deviceId: String?                               //设备 ID，指定非空值后 SDK 内部一律使用该值
+    var sharePlatforms: List<LBWhaleAppSharePlatform>?  //自定义分享渠道
+    var debugEggDisable: Boolean?                       //调试彩蛋禁用开关，true 为禁用，默认 false（开启）
+    var refreshTokenResolverTimeout: Long?              //refresh token 应答超时（毫秒），默认 30000；≤ 0 时使用默认值
+    var fundingCallbackTimeoutSeconds: Long?            //资金查询 / 兑换等待 Broker App 回调的超时（秒），默认 60；≤ 0 时使用默认值
+
+    class Font {
+        var fontCrypto: Typeface?                       //行情数字字体
+        var fontMonospaced: Typeface?                   //常规等宽字体
+        var fontMonospacedBold: Typeface?               //粗体等宽字体
+    }
+
+    class Color {
+        var pushTipView: PushTipView?                   //推送 / 订单提示视图配色
+
+        class PushTipView {
+            //背景色。某一项未配置时继承 defaultBackground
+            var orderCompleted: LBWhaleAppConfigThemeColor?  //订单完成
+            var orderFailed: LBWhaleAppConfigThemeColor?     //订单失败
+            var orderLimit: LBWhaleAppConfigThemeColor?      //订单受限
+            var other: LBWhaleAppConfigThemeColor?           //其他提示
+            var defaultBackground: LBWhaleAppConfigThemeColor?
+
+            //文字与图标色。未配置时继承对应的 default 项
+            var title: LBWhaleAppConfigThemeColor?
+            var content: LBWhaleAppConfigThemeColor?
+            var icon: LBWhaleAppConfigThemeColor?
+
+            //撤单提示。未配置时先继承上面的非撤单项，再继承 default 项
+            var revokeTitle: LBWhaleAppConfigThemeColor?
+            var revokeContent: LBWhaleAppConfigThemeColor?
+            var revokeIcon: LBWhaleAppConfigThemeColor?
+
+            var defaultTitle: LBWhaleAppConfigThemeColor?
+            var defaultContent: LBWhaleAppConfigThemeColor?
+            var defaultIcon: LBWhaleAppConfigThemeColor?
+        }
+    }
+}
+
+//色值按主题区分，dark 省略时深色模式复用 light
+data class LBWhaleAppConfigThemeColor(
+    @ColorInt val light: Int,
+    @ColorInt val dark: Int? = null
+)
+
+//自定义分享渠道。按列表顺序展示，SDK 按当前分享形态过滤（见 availableShareTypes）
+data class LBWhaleAppSharePlatform(
+    val platformName: LBWhaleAppConfigMultilingual,   //渠道名，见「多语言文案」
+    val platformIconImage: LBWhaleAppConfigThemeIcon, //渠道图标，正方形，建议 120x120，随主题切换
+    val availableShareTypes: Int,                     //支持的分享类型，位掩码，可组合
+    val callback: Callback                            //用户点击该渠道时触发，必填
+) {
+    interface Callback {
+        fun onShare(content: LBWhaleAppShareInfoModel)
+    }
+}
+
+//分享类型，按位组合，如 IMAGE or WEB_PAGE 表示图片与网页链接都支持
+object LBWhaleAppShareType {
+    const val IMAGE = 1 shl 0
+    const val WEB_PAGE = 1 shl 1
+}
+
+//图标按主题区分，dark 省略时深色模式复用 light
+data class LBWhaleAppConfigThemeIcon(
+    @DrawableRes val light: Int,
+    @DrawableRes val dark: Int? = null
+)
+
+//回调给 Broker App 的分享内容，只读
+class LBWhaleAppShareInfoModel {
+    val title: String?      //标题，仅网页分享
+    val desc: String?       //描述，仅网页分享
+    val webPageURL: String? //网页链接，仅网页分享
+    val imageUrl: String?   //内容的网络图片地址，仅网页分享；内容本身无图时为 null
+    val image: File?        //本地图片文件，仅图片分享；SDK 生成的临时文件，须在回调内使用或自行复制
+}
+```
+
+分享渠道配置示例：
+
+```kotlin
+extraCustomConfig.sharePlatforms = listOf(
+    LBWhaleAppSharePlatform(
+        platformName = LBWhaleAppConfigMultilingual(en = "WeChat", zhCN = "微信", zhHK = "微信"),
+        platformIconImage = LBWhaleAppConfigThemeIcon(R.mipmap.wx_light, R.mipmap.wx_dark),
+        availableShareTypes = LBWhaleAppShareType.IMAGE or LBWhaleAppShareType.WEB_PAGE,
+        callback = object : LBWhaleAppSharePlatform.Callback {
+            override fun onShare(content: LBWhaleAppShareInfoModel) {
+                //在此调用 Broker App 自己的分享 SDK
+            }
+        }
+    )
 )
 ```
 
-`en` 为必填，`zhCN` 和 `zhHK` 可选。
+### 11.4 LBWhaleAppConfigMultilingual - 多语言文案 {/* application-name */}
+
+应用名称、分享渠道名等需要多语言的配置项统一使用该类型。SDK 按当前语言取值，当前语言未配置时回落为英文，三种语言均为空时由 SDK 兜底。
+
+```kotlin
+data class LBWhaleAppConfigMultilingual(
+    val en: String? = null, //英文文案
+    val zhCN: String? = null, //简中文案
+    val zhHK: String? = null //繁中文案
+)
+```
+
+该类型取代了原有的 `LBWhaleAppConfigName`。
 
 ### 11.5 LBWhaleAppConfigTheme - 主题模式 {/* theme-mode */}
 
@@ -727,7 +923,7 @@ enum class LBWhaleAppConfigLanguage {
 
 ### 11.7 LBWhaleAppConfigEnv - 运行环境 {/* runtime-environment */}
 ```kotlin
-enum class LBWhaleAppConfigEnv() {
+enum class LBWhaleAppConfigEnv {
     PROD, // 线上环境
     SIT, // SIT 环境
     TEST // 测试环境
@@ -747,23 +943,8 @@ enum class LBWhaleAppConfigPriceColor(val value: Int) {
 
 `RED_UP_GREEN_DOWN` 和 `GREEN_UP_RED_DOWN` 会隐藏 SDK 内的涨跌色设置入口；`FOLLOW_USER_SETTING` 保留该入口，并跟随用户在 SDK 内的选择。
 
-### ExtraCustomConfigKey - 高级配置 {/* advanced-configuration */}
-
-| 常量 | 值类型 | 用途 |
-| --- | --- | --- |
-| `LB_APPSDK_CONFIG_DEBUG_EGG` | `Boolean` | 是否开启调试彩蛋面板 |
-| `LB_APPSDK_CONFIG_KEY_FONT_CRYPTO` | `Typeface` | 行情数字字体 |
-| `LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED` | `Typeface` | 常规等宽字体 |
-| `LB_APPSDK_CONFIG_KEY_FONT_MONOSPACED_BOLD` | `Typeface` | 粗体等宽字体 |
-| `LB_APPSDK_CONFIG_KEY_COLOR` | `Map` | 自定义颜色配置根节点 |
-| `LB_APPSDK_CONFIG_KEY_PUSH_TIP_VIEW` | `Map` | 推送 tip 颜色配置 |
-| `LB_APPSDK_CONFIG_KEY_DEVICE_ID` | `String` | Broker 提供的设备标识 |
-| `LB_APPSDK_CONFIG_KEY_REFRESH_TOKEN_RESOLVER_TIMEOUT` | 秒数 | token 刷新异常兜底回调的等待时间，默认 30 秒 |
-
-推送 tip 支持订单完成、订单失败、交易限制、其他消息以及默认背景、标题、正文和图标颜色。浅色与深色值分别使用 `LB_APPSDK_CONFIG_KEY_COLOR_LIGHT` 和 `LB_APPSDK_CONFIG_KEY_COLOR_DARK`。应直接引用当前 SDK 中的 `ExtraCustomConfigKey` 常量，不要在 Broker App 中复制字符串字面量。
-
 ### 11.9 LBWhalePushConfig - 推送配置 {/* push-configuration */}
-通过 `LBWhalePushConfig.Builder()` 构建。
+通过 `LBWhalePushConfig.Builder()` 构建，用法见 [方式一：走 SDK 内置渠道](#whale-managed-channel)。`appKey`、`appSecret`、`notificationConfig` 为必填，缺少时 `build()` 会抛出 `IllegalArgumentException`。
 ```kotlin
 class LBWhalePushConfig private constructor(
     val appKey: String, //阿里云 appKey
@@ -793,18 +974,9 @@ data class NotificationConfig(
 )
 ```
 
-### 11.11 FCMPushConfig - FCM 推送配置 {/* fcm-push-configuration */}
-该公开数据类型的四个字段均为必填，否则会抛出 `IllegalArgumentException`。当前 `LBWhalePushConfig.Builder` 不接收此对象；FCM 厂商通道应使用 `repotThirdToken` 和 `onThirdPushMsg` 接入。
-```kotlin
-data class FCMPushConfig(
-    val sendId: String,
-    val applicationId: String,
-    val projectId: String,
-    val apiKey: String,
-)
-```
+### 11.11 LBWhaleAppCallback - SDK 事件回调 {/* sdk-event-callback */}
 
-### 11.12 LBWhaleAppCallback - SDK 事件回调 {/* sdk-event-callback */}
+所有回调均在主线程触发。
 
 ```kotlin
 interface LBWhaleAppCallback {
@@ -817,11 +989,15 @@ interface LBWhaleAppCallback {
     //运行期间发生错误
     fun onLBWhaleAppRunInError(error: Exception)
 
-    //SDK 自动续期成功后的通知；凭证有效性和后续续期仍由 SDK 管理
+    //SDK 内部 token 更新后的通知（自动续期成功，或经 resolver 回传了新 token）；值相同的连续更新只通知一次；
+    //凭证有效性和后续续期仍由 SDK 管理
     fun onLBWhaleAppTokenChanged(token: String, refreshToken: String)
 
-    //跳转特定 Url 回调
+    //SDK 遇到自身无法打开的链接时触发（非 lb://page 路由、非 http/https 链接），由 Broker App 解析跳转
     fun onWhaleAppSdkOpenUrlRequested(url: String)
+
+    //SDK 埋点事件转发，默认空实现
+    fun onLBWhaleAppAnalyticsEvent(eventName: String, properties: JSONObject) {}
 
     /**
      * 当 refresh token 失效时触发。
@@ -834,16 +1010,16 @@ interface LBWhaleAppCallback {
 
     /**
      * SDK 内的 H5 请求调用 Broker App 原生能力，契约见「SDK 内 H5 调用 Broker App 原生能力」。
-     * 不实现视为未接入该能力，H5 侧收到桥接层失败（status=false、code=-1、error="客户端未实现"）。
+     * 默认实现表示未接入该能力，H5 侧收到桥接层失败（status=false、code=-1、error="客户端未实现"）。
      */
     fun onLBWhaleAppSourceAppAPIRequested(
         request: LBWhaleAppSourceAppRequest,
         resolver: LBWhaleAppSourceAppResolver,
-    )
+    ) { ... }
 }
 ```
 
-### 11.13 LBWhaleAppSourceAppRequest / Result - H5 调用 Broker App 原生能力的数据模型 {/* source-app-bridge-models */}
+### 11.12 LBWhaleAppSourceAppRequest / Result - H5 调用 Broker App 原生能力的数据模型 {/* source-app-bridge-models */}
 
 ```kotlin
 //H5 -> Broker App 请求
@@ -855,22 +1031,22 @@ data class LBWhaleAppSourceAppRequest(
 
 //Broker App -> H5 结果，三个字段 SDK 均不解析、原样透传给 H5
 data class LBWhaleAppSourceAppResult(
-    val code: Int,            //Broker App 的 JSBridge 错误码，取值见 8.6 的错误码表
-    val message: String? = null,
-    val data: Any? = null,    //建议 JSONObject / JSONArray；Map / List / POJO 亦可
+    val code: Int,            //Broker App 的 JSBridge 错误码，取值见 8.7 的错误码表
+    val message: String? = null,  //为 null 时 H5 收到空字符串
+    val data: Any? = null,    //须能转换为 JSON：JSONObject / JSONArray / Map / List / 基本类型；自定义类对象会导致 H5 收到桥接层失败
 )
 
-//Broker App 回传结果的入口，必须调用且仅一次，任意线程均可
+//Broker App 回传结果的入口，必须调用且仅一次，任意线程均可；重复调用会被丢弃
 fun interface LBWhaleAppSourceAppResolver {
     fun resolve(result: LBWhaleAppSourceAppResult)
 }
 ```
 
-### 11.14 LBWhalePushCallback - 推送事件回调 {/* push-event-callback */}
+### 11.13 LBWhalePushCallback - 推送事件回调 {/* push-event-callback */}
 ```kotlin
 interface LBWhalePushCallback {
     /**
-     * 用户点击通知栏通知时触发此回调。
+     * 用户点击 SDK 推送的系统通知或弹窗通知时触发此回调。
      * 参数：title 通知标题、summary 通知摘要、extMap 阿里云透传的扩展字段。
      * 建议在回调内判断 SDK 是否已启动，已启动则调用 LBWhaleApp.pushService.handleNotificationOpened 完成跳转，
      * 未启动则需先启动 SDK 后再处理。
@@ -878,7 +1054,7 @@ interface LBWhalePushCallback {
     fun onNotificationOpened(title: String, summary: String, extMap: Map<String, String>)
 
     /**
-     * 推送通道（阿里云）注册失败时回调，对应 iOS 的 NotificationErrorPushStartFailed。
+     * 推送通道（阿里云）注册失败时回调，注册在 SDK 启动成功后进行，对应 iOS 的 NotificationErrorPushStartFailed。
      * 常见原因：appKey/appSecret 错误、AndroidManifest 包名与控制台不一致、阿里云控制台未开通推送服务。
      * 注意：PUSH_20110（设备已注册）不会触发此回调。
      */
@@ -886,7 +1062,7 @@ interface LBWhalePushCallback {
 }
 ```
 
-### 11.15 LBWhaleAppUICallback - SDK 页面进入 / 退出回调 {/* sdk-page-lifecycle-callback */}
+### 11.14 LBWhaleAppUICallback - SDK 页面进入 / 退出回调 {/* sdk-page-lifecycle-callback */}
 
 按页面"是否存在"（onCreate / onDestroy）判定进出，而非前后台可见性。两个方法均有默认空实现，可只实现关心的方法，且都在主线程回调。
 
@@ -895,21 +1071,37 @@ interface LBWhaleAppUICallback {
     //进入 SDK：打开第一个 SDK 页面时触发（存活 SDK 页面数 0 -> 1）
     fun onLBWhaleAppEnterSdkPage() {}
 
-    //退出 SDK：关闭所有 SDK 页面时触发（存活 SDK 页面数 1 -> 0）；SDK 销毁时若仍停留在页面会补发一次
+    //退出 SDK：关闭所有 SDK 页面时触发（存活 SDK 页面数 1 -> 0）；调用 logoutAndDestroy 时若仍停留在 SDK 页面，页面关闭后触发一次
     fun onLBWhaleAppExitSdkPage() {}
 }
 ```
+
+### 11.15 LBWhaleAppRefreshTokenResolver - token 应答接口 {/* refresh-token-resolver */}
+
+`LBWhaleAppCallback.onLBWhaleAppRefreshTokenExpired` 的参数类型，Broker App 取得新凭证后通过它回传给 SDK。
+
+```kotlin
+fun interface LBWhaleAppRefreshTokenResolver {
+    //SDK 收到后写入存储，并重试当前失败的请求
+    fun resolve(token: String, refreshToken: String)
+}
+```
+
+- **必须调用 `resolve`**：不调用会让网络线程一直等待到超时。放弃重试时传入 `resolve("", "")`。
+- 超出等待窗口后再调用将被忽略。等待窗口默认 30000 毫秒，可通过 `LBWhaleAppExtraConfig.refreshTokenResolverTimeout` 调整。
 
 ## 12. 验收清单 {/* acceptance-checklist */}
 
 上线前逐项确认：
 
-- 冷启动、热启动和重复打开 WhaleAppSDK 页面均正常；已开启 ARouter 预编译优化（否则 `init` 耗时会大幅增加）。
+- 冷启动、热启动和重复打开 WhaleAppSDK 页面均正常；已开启 ARouter 预编译优化（否则首次启动耗时会大幅增加）。
 - `onLBWhaleAppStarted` 触发前不调用 `pushUrl`/`changeTheme` 等依赖 SDK 状态的方法。
 - `RefreshTokenExpired`（异地登录、续期失败）时已销毁 SDK 并引导重新登录；SDK 自动续期无需 Broker App 介入。
 - 主题、语言、涨跌色切换（`changeTheme`/`changeLanguage`/`changePriceColor`）符合产品要求。
 - SDK 内置推送与 Broker 自有渠道两种场景下，冷启动、前台、后台点击通知的跳转路径均已验证。
 - 登出（`logoutAndDestroy`）后 SDK 页面关闭、网络活动停止、敏感状态已释放。
 - UAT 与生产使用各自的 `env`、凭证和推送渠道配置，未混用。
-- R8 编译已启用兼容模式（`android.enableR8.fullMode=false`），依赖冲突已按需排除。
+- 依赖冲突（定制第三方库、LiveEventBus、protobuf）已按需排除；未将 AAB 语言拆分改回开启。
+- targetSdk ≥ 36 时，已确认大屏设备上 SDK 页面的方向表现符合预期。
+- 已配置的分享渠道在图片、网页链接两种分享形态下的展示与回调均已验证。
 - 日志未输出 `appSecret`、完整 token 或 refresh token；`onWhaleAppSdkOpenUrlRequested` 收到的 URL 已做 scheme/域名/白名单校验。

@@ -96,7 +96,9 @@ UserNotifications
 LBWhaleAppConfigMultilingual *appName = [[LBWhaleAppConfigMultilingual alloc] initWithEn:@"My Trading App"
     zhCN:@"我的交易應用"
     zhHK:@"我的交易應用"];
-// 建立配置物件
+// 可選高階配置（模型方式），詳見 LBWhaleAppExtraConfig
+LBWhaleAppExtraConfig *extraConfig = [[LBWhaleAppExtraConfig alloc] init];
+// 建立配置物件；delegate 需同時遵守 LBWhaleAppDelegate 與 LBWhaleAppRouterDelegate
 LBWhaleAppConfig *config = [[LBWhaleAppConfig alloc] initAppKey:@"LB_app_key"
     appSecret:@"LB_app_secret"
     appId:@"LB_app_id"
@@ -106,17 +108,25 @@ LBWhaleAppConfig *config = [[LBWhaleAppConfig alloc] initAppKey:@"LB_app_key"
     token:@"user_access_token"
     refreshToken:@"user_refresh_token"
     delegate:self
-    extraCustomConfig:nil];
+    extraConfigModel:extraConfig];
 // 設定主題、語言等介面選項（可選）
 config.theme = LBWhaleAppConfigThemeAuto;
 config.language = LBWhaleAppConfigLanguageEn;
 config.priceColorType = LBWhaleAppConfigPriceColorFollowUserSetting;
-config.env = LBWhaleAppConfigEnvProd;
 // 設定 SDK 頁面進出回調代理（可選）
 config.sdkUIDelegate = self;
 // 啟動 SDK
 [LBWhaleApp startWithConfig:config];
 ```
+
+高階配置支援兩種傳入方式，二者選其一：
+
+- `extraConfigModel:`（推薦）：傳入 `LBWhaleAppExtraConfig` 模型，型別安全，支援分享平台、自定義字型、推送 tip 配色等配置，見 [LBWhaleAppExtraConfig](#lb-whale-app-extra-config)。
+- `extraCustomConfig:`：傳入字典，相容舊版接入，適合由服務端動態下發配置的場景，見 [自定義引數](#custom-parameters)。
+
+兩個初始化方法各有一個帶 `env:` 引數的過載，用於指定執行環境。`env` 只能在初始化時指定，初始化後唯讀；生產環境無需指定。
+
+SDK 不會跨啟動持久化使用者憑證。執行中 token 過期時，SDK 會自動重新整理，並將 token 與 refreshToken 一併輪換。Broker App 需要儲存 `lbWhaleAppTokenDidChange:refreshToken:` 回調返回的最新憑證，下次啟動時傳入。
 
 <Warning>
 只使用專案交付的環境與憑證。不要把真實的 `appSecret`、`token`、`refreshToken` 硬編碼進程式碼倉庫。
@@ -124,17 +134,24 @@ config.sdkUIDelegate = self;
 
 ### 實現代理方法 {/* implement-delegate-methods */}
 
-`LBWhaleAppDelegate` 中所有方法均為 `@optional`，可根據業務需要選擇實現。以下按 SDK 生命週期順序逐一說明。
+SDK 回調分為兩個協議，由同一個物件實現，並在初始化時透過 `delegate` 一併傳入：
+
+- `LBWhaleAppDelegate`：SDK 生命週期、憑證、錯誤、埋點與 H5 呼叫原生能力等事件。
+- `LBWhaleAppRouterDelegate`：SDK 無法處理的 URL 交由 Broker App 開啟。
+
+兩個協議中的方法均為 `@optional`，可根據業務需要選擇實現。以下按 SDK 生命週期順序逐一說明。
 
 #### 錯誤碼速查表 {/* error-code-reference */}
 
-SDK 回調中 `NSError` 的 `domain` 統一為 `@"LBWhaleApp"`，常見錯誤碼如下：
+SDK 產生的所有 `NSError` 的 `domain` 均為 `LBWhaleAppErrorDomain`（值為 `@"LBWhaleApp"`），採用兩層結構：`error.code` 表示應走哪條大分支，`error.lbWhaleAppErrorReason` 表示具體原因。只按 `error.code` 分支的寫法始終有效，需要精細處理時再讀取 reason。完整的 reason 列表見 [錯誤處理](#error-handling)。
 
-|error.code|含義|觸發場景|建議處理|
+|error.code|含義|常見原因（reason）|建議處理|
 |---|---|---|---|
-|400|配置引數錯誤|`startWithConfig:` 時缺少必填引數（appKey / appSecret / appId / appName.en / defaultAccountChannel / webDomainPrefix / token / refreshToken）或重複初始化|檢查 `LBWhaleAppConfig` 各欄位是否完整，修正後重新啟動|
-|401|鑑權失效|使用者被異地登入踢出、token 重新整理失敗|呼叫 `[LBWhaleApp logoutAndDestroy]` 銷燬 SDK，引導使用者重新登入|
-|403xxx|API Key 非法|服務端校驗 appKey 不合法|收到 403 開頭的錯誤，如：403201 或 403203 等確認 appKey 是否正確、聯絡服務端排查|
+|400|接入與呼叫問題|必填配置缺失（`InvalidConfig`）、重複啟動（`AlreadyStarted`）、SDK 未啟動 / 啟動中 / 銷燬中|修改接入程式碼，不要重試|
+|401|使用者憑證失效|啟動時 token 過期或無效（`TokenExpired` / `InvalidToken`）、登入態徹底失效（`RefreshTokenExpired`）|啟動階段換新 token 後重新啟動；`RefreshTokenExpired` 必須登出並引導使用者重新登入|
+|403|Broker 憑證校驗不通過|`InvalidAppKey` / `InvalidAppSecret`|核對 appKey、appSecret 是否正確且與執行環境匹配，重試不會恢復|
+|500|服務端或網路異常|帳戶狀態同步失敗（`SyncAccountFailed`）、介面請求失敗（`RequestFailed`）、SDK 內部異常（`InternalError`）|可提示使用者重試，不要登出|
+|999xx|推送處理|非 Whale 推送、推送服務啟動失敗、缺少跳轉連結|見 [LBWhaleAppPushService](#lb-whale-app-push-service)|
 
 ```objective-c
 #pragma mark - LBWhaleAppDelegate
@@ -155,88 +172,92 @@ SDK 回調中 `NSError` 的 `domain` 統一為 `@"LBWhaleApp"`，常見錯誤碼
 ///
 /// 觸發時機：呼叫 [LBWhaleApp startWithConfig:] 後，SDK 初始化過程中遇到不可恢復的錯誤時觸發。
 ///          兩類觸發來源：
-///          a) 本地校驗失敗 —— config 必填引數缺失或重複初始化（error.code == 400）
-///          b) 網路請求失敗 —— 啟動階段的 token 重新整理或介面請求返回鑑權錯誤（error.code == 401 / 403）
-///             此情況下 SDK 會在回調後自動執行 logoutAndDestroy，Broker App 無需再手動銷燬
+///          a) 本地校驗失敗 —— config 必填引數缺失或重複啟動（error.code == 400）
+///          b) 啟動階段請求失敗 —— 如 token 過期或無效（401）、appKey / appSecret 校驗不通過（403）、
+///             帳戶狀態同步失敗（500）
+///             此情況下 SDK 會在回調前自動執行 logoutAndDestroy，Broker App 無需再手動銷燬
 /// 引數說明：
-///   - error.domain              : 固定為 @"LBWhaleApp"
-///   - error.code                : 錯誤碼，參見上方「錯誤碼速查表」
-///   - error.localizedDescription : 人類可讀的錯誤描述，如 "缺少 appKey 引數，請補充。"
+///   - error.domain                : 固定為 LBWhaleAppErrorDomain（@"LBWhaleApp"）
+///   - error.code                  : 大分支錯誤碼，參見上方「錯誤碼速查表」
+///   - error.lbWhaleAppErrorReason : 具體原因，參見「錯誤處理」
+///   - error.localizedDescription  : 人類可讀的錯誤描述
 /// 建議處理：
 ///   - code == 400 : 屬於接入問題，檢查 LBWhaleAppConfig 各必填欄位，修正後重新啟動
-///   - code == 401 / 403 : 屬於鑑權問題，SDK 已自動銷燬，Broker App 只需引導使用者重新登入
+///   - code == 401 : 使用者憑證失效，換新 token 後重新啟動，或引導使用者重新登入
+///   - code == 403 : Broker 憑證校驗不通過，核對 appKey / appSecret 與執行環境，重試不會恢復
+///   - code == 500 : 多為網路異常，可提示使用者重試啟動，不要登出
 ///   - 所有情況均建議記錄日誌並上報監控
 - (void)lbWhaleAppStartFailedWithError:(NSError *)error {
-    NSLog(@"SDK 啟動失敗，code: %ld, msg: %@", (long)error.code, error.localizedDescription);
+    NSLog(@"SDK 啟動失敗，code: %ld, reason: %ld, msg: %@",
+          (long)error.code, (long)error.lbWhaleAppErrorReason, error.localizedDescription);
     [MyErrorTracker trackError:error];
 
-    if (error.code == 400) {
-        // 配置錯誤：提示開發者檢查引數
-        NSLog(@"請檢查 LBWhaleAppConfig 配置項");
-    } else {
-        // 鑑權類錯誤：SDK 已自動銷燬，引導使用者重新登入
-        [self redirectToLoginPage];
+    switch (error.code) {
+        case 400:
+            // 接入問題：提示開發者檢查配置
+            NSLog(@"請檢查 LBWhaleAppConfig 配置項");
+            break;
+        case 500:
+            // 網路或服務端異常：提示使用者重試啟動
+            [self showRetryStartAlert];
+            break;
+        default:
+            // 憑證類錯誤：SDK 已自動銷燬，引導使用者重新登入
+            [self redirectToLoginPage];
+            break;
     }
 }
 
 /// 3. Token 自動重新整理通知
 ///
 /// 觸發時機：SDK 內部檢測到 token 即將過期或已過期時，會自動執行 token 重新整理流程。
-///          重新整理成功後透過此回調通知 Broker App；token 的有效性和後續續期仍由 WhaleAppSDK 管理。
+///          重新整理時 token 與 refreshToken 會一併輪換，重新整理成功後透過此回調通知 Broker App。
 /// 引數說明：
-///   - token : 重新整理後的新 token 字串（非空），僅用於專案確有需要時同步觀察狀態。
+///   - token        : 重新整理後的新 token（非空）
+///   - refreshToken : 重新整理後的新 refreshToken（非空）
 /// 建議處理：
-///   - Broker App 不需要呼叫 check token 或自行實現 refresh token 續期
-///   - 不要與 WhaleAppSDK 同時維護另一套 token 重新整理狀態
-- (void)lbWhaleAppTokenDidChange:(NSString *)token {
-    NSLog(@"token 已重新整理");
-    // WhaleAppSDK 已在內部完成續期，Broker App 通常無需處理新 token
+///   - 同時儲存 token 與 refreshToken，下次啟動 SDK 時傳入；SDK 不做跨啟動持久化
+///   - 只儲存 token 會導致下次冷啟動因 refreshToken 過期而啟動失敗
+///   - 不需要自行實現 token 續期，也不要與 SDK 同時維護另一套 token 重新整理狀態
+/// 注意：舊方法 lbWhaleAppTokenDidChange: 已廢棄，僅在未實現本方法時回調，兩者只會觸發其一
+- (void)lbWhaleAppTokenDidChange:(NSString *)token refreshToken:(NSString *)refreshToken {
+    [self saveToken:token];
+    [self saveRefreshToken:refreshToken];
 }
 
 /// 4. SDK 執行時錯誤
 ///
-/// 觸發時機：SDK 啟動完成（狀態為 LBWhaleAppStatusStarted）後，執行過程中遇到異常時觸發。
+/// 觸發時機：SDK 啟動完成（狀態為 LBWhaleAppStatusStarted）後，執行過程中遇到需要 Broker App 處理的錯誤時觸發。
 ///          啟動階段的錯誤不走此回調，而是走 lbWhaleAppStartFailedWithError:。
-///          典型觸發源：
-///          a) 網路請求返回鑑權錯誤，SDK 統一映射為 error.code == 401
-///          b) token 自動重新整理失敗且服務端返回上述鑑權錯誤碼
-/// 引數說明：
-///   - error.domain              : 固定為 @"LBWhaleApp"
-///   - error.code                : 錯誤碼。目前執行時回調的錯誤碼均為 401（鑑權失效）
-///   - error.localizedDescription : 服務端返回的錯誤描述
+///          其餘錯誤由 SDK 自行消化，執行期只會收到以下三種原因：
+///          a) LBWhaleAppErrorReasonRefreshTokenExpired（code 401）：登入態徹底失效，
+///             且 lbWhaleAppRefreshTokenExpiredWithResolver: 也未能換回可用憑證
+///          b) LBWhaleAppErrorReasonInvalidAppKey / InvalidAppSecret（code 403）：Broker 憑證校驗不通過
 /// 建議處理：
-///   - code == 401 : 使用者已被異地登入踢出，必須呼叫 [LBWhaleApp logoutAndDestroy] 銷燬 SDK，
-///                   並引導使用者重新登入
+///   - 以上三種原因均需呼叫 [LBWhaleApp logoutAndDestroy] 銷燬 SDK；
+///     RefreshTokenExpired 還需清理 Broker App 登入態並引導使用者重新登入
+///   - 必須保留 default 兜底分支
 - (void)lbWhaleAppDidRunInError:(NSError *)error {
-    if (error.code == 401) {
-        // 鑑權失效：銷燬 SDK 並跳轉登入頁
-        [LBWhaleApp logoutAndDestroy];
-        [self redirectToLoginPage];
+    switch (error.lbWhaleAppErrorReason) {
+        case LBWhaleAppErrorReasonRefreshTokenExpired:
+            // 登入態徹底失效：登出 + 清理 Broker App 登入態 + 引導重新登入
+            [LBWhaleApp logoutAndDestroy];
+            [self redirectToLoginPage];
+            break;
+        case LBWhaleAppErrorReasonInvalidAppKey:
+        case LBWhaleAppErrorReasonInvalidAppSecret:
+            // Broker 憑證校驗不通過，重試不會恢復
+            [LBWhaleApp logoutAndDestroy];
+            break;
+        default:
+            break;
     }
 }
 
-/// 5. SDK 請求 Broker App 開啟 URL
-///
-/// 觸發時機：當 SDK 內部需要開啟一個自身無法處理的 URL 時觸發。包含兩種場景：
-///          a) Broker App 透過 SDK 介面打開了一個 SDK 內頁面，但該頁面中包含 SDK 無法識別的跳轉連結
-///          b) SDK 內部展示了服務端下發的運營內容（如 banner、公告），使用者點擊後的目標 URL 不在 SDK 路由表中
-/// 引數說明：
-///   - openUrl : 需要開啟的完整 URL 字串。可能是 HTTP 連結、深度連結（deeplink）或自定義 scheme
-/// 建議處理：
-///   - 使用 Broker App 自己的路由系統開啟該 URL
-///   - 如果是 HTTP 連結，可選擇使用內建瀏覽器或跳轉外部瀏覽器
-///   - 如果是無法識別的 URL，建議記錄日誌便於排查
-/// 注意：若實現了 lbWhaleAppSDKCanOpenURL:，此方法僅在其返回 YES 之後才會被呼叫
-- (void)lbWhaleAppSDKDidRequestOpenURL:(NSString *)openUrl {
-    NSLog(@"SDK 請求開啟 URL: %@", openUrl);
-    // 示例：交由 Broker App 路由系統處理
-    [MyAppRouter openURL:openUrl];
-}
-
-/// 6. SDK 詢問 Broker App 是否能開啟某個 URL
+/// 5. SDK 詢問 Broker App 是否能開啟某個 URL
 ///
 /// 觸發時機：當 SDK 遇到自身無法識別的 URL 時，先透過此方法詢問 Broker App 是否有能力處理。
-///          此方法的呼叫早於 lbWhaleAppSDKDidRequestOpenURL:，用於預判斷。
+///          此方法的呼叫早於 LBWhaleAppRouterDelegate 的 lbWhaleAppSDKDidRequestOpenURL:，用於預判斷。
 /// 引數說明：
 ///   - url : 待檢查的 URL 字串
 /// 返回值：
@@ -250,28 +271,25 @@ SDK 回調中 `NSError` 的 `domain` 統一為 `@"LBWhaleApp"`，常見錯誤碼
     return [MyAppRouter canOpenURL:url];
 }
 
-/// 7. SDK 即將銷燬
+/// 6. SDK 自動續期失敗兜底
 ///
-/// 觸發時機：呼叫 [LBWhaleApp logoutAndDestroy] 或 SDK 內部發生 401 錯誤後，
-///          SDK 開始執行銷燬流程時觸發（此時 SDK 資源尚未完全釋放）。
-/// 注意：
-///   - 在 SDK 銷燬前完成需要的資料儲存或狀態儲存工作，SDK 銷燬後，頁面會直接關閉，例項也會立即釋放
-- (void)lbWhaleAppWillDestroy {
-    NSLog(@"SDK 即將銷燬");
-    // 儲存資料並重置狀態
-    [self storeAndReset];
-}
-
-/// 8. SDK 自動續期失敗兜底
-///
-/// 正常情況下 SDK 自動完成 token 校驗與續期。僅當 token 與 refresh_token 均無法續期時觸發。
-/// 預設應返回 nil 結束重試，隨後在 lbWhaleAppDidRunInError: 中銷燬 SDK 並讓 Broker App 返回登出狀態。
-/// 只有專案另有約定且 Broker 能取得一組全新的客戶憑證時，才返回新憑證。
+/// 正常情況下 SDK 自動完成 token 校驗與續期。僅當 SDK 內建的 token 重新整理失敗時觸發。
+/// 預設應傳入空字串結束重試，隨後在 lbWhaleAppDidRunInError: 中銷燬 SDK 並讓 Broker App 返回登出狀態。
+/// 只有專案另有約定且 Broker 能取得一組全新的 Client 憑證時，才傳入新憑證。
+/// resolveCompleted 必須呼叫：token 與 refreshToken 均非空時，SDK 繼續重發掛起的請求；否則走失敗流程。
 - (void)lbWhaleAppRefreshTokenExpiredWithResolver:(void(^)(NSString *token, NSString *refreshToken))resolveCompleted {
-    resolveCompleted(nil, nil);
+    resolveCompleted(@"", @"");
 }
 
-/// 9. 回應 H5 呼叫 Broker App 原生能力
+/// 7. SDK 埋點事件回調
+///
+/// 觸發時機：SDK 將埋點事件寫入本地庫之前觸發，Broker App 可藉此接入自有資料平台。
+/// 注意：回調執行緒非主執行緒，如需更新 UI 請自行切回主執行緒
+- (void)lbWhaleAppAnalyticsEventWithName:(NSString *)name properties:(NSDictionary *)properties {
+    [MyAnalytics track:name properties:properties];
+}
+
+/// 8. 回應 H5 呼叫 Broker App 原生能力
 ///
 /// 觸發時機：SDK 內的 H5 頁面透過 JSBridge `lbCallSourceApp` 請求呼叫 Broker App 原生方法（如分享產生短連結）時觸發，
 ///          SDK 在主執行緒發起。SDK 只做透傳：不校驗 methodName 白名單、不解析回傳的業務碼、不做超時兜底。
@@ -299,12 +317,32 @@ SDK 回調中 `NSError` 的 `domain` 統一為 `@"LBWhaleApp"`，常見錯誤碼
     }
     completion([LBWhaleAppSourceAppResult resultWithCode:1 message:@"invalid api" data:nil]);
 }
+
+#pragma mark - LBWhaleAppRouterDelegate
+
+/// SDK 請求 Broker App 開啟 URL
+///
+/// 觸發時機：當 SDK 內部需要開啟一個自身無法處理的 URL 時觸發。包含兩種場景：
+///          a) Broker App 透過 SDK 介面打開了一個 SDK 內頁面，但該頁面中包含 SDK 無法識別的跳轉連結
+///          b) SDK 內部展示了服務端下發的運營內容（如 banner、公告），使用者點擊後的目標 URL 不在 SDK 路由表中
+/// 引數說明：
+///   - openUrl : 需要開啟的完整 URL 字串。可能是 HTTP 連結、深度連結（deeplink）或自定義 scheme
+/// 建議處理：
+///   - 使用 Broker App 自己的路由系統開啟該 URL
+///   - 如果是 HTTP 連結，可選擇使用內建瀏覽器或跳轉外部瀏覽器
+///   - 如果是無法識別的 URL，建議記錄日誌便於排查
+/// 注意：若實現了 lbWhaleAppSDKCanOpenURL:，此方法僅在其返回 YES 之後才會被呼叫
+- (void)lbWhaleAppSDKDidRequestOpenURL:(NSString *)openUrl {
+    NSLog(@"SDK 請求開啟 URL: %@", openUrl);
+    // 示例：交由 Broker App 路由系統處理
+    [MyAppRouter openURL:openUrl];
+}
 ```
 
 `lbWhaleAppSDKDidRequestOpenURL:` 透傳過來的 URL，在開啟前請先校驗 scheme、網域和路由白名單。`lbWhaleAppRequestSourceAppAPI:` 轉發的呼叫同樣不經 SDK 校驗，分發前請用 `request.sourceURL` 校驗來源，並對 `request.methodName` 做白名單控制。
 
 <Note>
-`lbWhaleAppRefreshTokenExpiredWithResolver:` 是極低機率異常的兜底擴充套件點，不是 Broker App 的常規 token 重新整理入口。等待時間預設 30 秒，可透過 `LBAPPSDKConfigKeyRefreshTokenResolverTimeout` 調整。
+`lbWhaleAppRefreshTokenExpiredWithResolver:` 是極低機率異常的兜底擴充套件點，不是 Broker App 的常規 token 重新整理入口。等待時間預設 30 秒，可透過字典配置 `LBAPPSDKConfigCallbackTimeoutKey` 或模型配置 `LBWhaleAppExtraConfig.callBacktimeOut` 調整。
 </Note>
 
 ### 監聽 SDK 頁面進出（可選） {/* observe-sdk-page-lifecycle */}
@@ -388,8 +426,6 @@ LBWhaleApp.config.priceColorType = LBWhaleAppConfigPriceColorRedUpGreenDown;
 [LBWhaleApp logoutAndDestroy];
 ```
 
-配置類另外宣告了 `-[LBWhaleAppConfig logout]`，它只清除當前憑證而不銷燬 SDK。源整合未定義完整的切換帳號時序，因此請在 Whale 確認專案適用的 SDK 版本與呼叫順序後再使用該方法。
-
 ### SDK 內橫屏頁面支援 {/* landscape-support */}
 
 獲取 SDK 當前頁面所需要支援的螢幕方向
@@ -410,6 +446,106 @@ LBWhaleApp.config.priceColorType = LBWhaleAppConfigPriceColorRedUpGreenDown;
     return UIInterfaceOrientationMaskPortrait;
 }
 ```
+
+### 橫屏頁面狀態列 {/* landscape-status-bar */}
+
+僅當 Broker App 的 `Info.plist` 中 `UIViewControllerBasedStatusBarAppearance = NO`（狀態列由 Broker App 透過 `UIApplication` 全域 API 管理）時需要處理。此模式下，SDK 橫屏頁（如橫屏 K 線、橫屏 H5）的 `prefersStatusBarHidden` 會被系統忽略，狀態列會壓在橫屏內容上。
+
+SDK 不會直接修改 Broker App 的全域狀態列，而是透過 `LBWhaleAppUIDelegate` 的可選方法告知隱藏狀態列的訴求變化，由 Broker App 執行：
+
+```objective-c
+/// required = YES：SDK 橫屏頁需要隱藏狀態列
+/// required = NO ：SDK 已釋放訴求（橫屏頁退出、被豎屏頁面覆蓋或 SDK 銷燬），Broker App 按自身邏輯恢復
+/// 每次 YES 之後必有一次 NO；僅在狀態翻轉時回調，主執行緒呼叫
+- (void)lbWhaleAppStatusBarHiddenRequirementDidChange:(BOOL)required {
+    [[UIApplication sharedApplication] setStatusBarHidden:required withAnimation:UIStatusBarAnimationNone];
+}
+```
+
+如果 Broker App 有多處會重新顯示狀態列的邏輯（如頁面基類、H5 橋接），可在顯示前讀取 `LBWhaleApp.statusBarHiddenRequired`，為 `YES` 時不顯示，避免 SDK 橫屏頁展示期間狀態列被重新開啟。
+
+`UIViewControllerBasedStatusBarAppearance` 為 `YES` 或未配置時無需處理：該回調不會觸發，`statusBarHiddenRequired` 恆為 `NO`。
+
+### 分享 {/* share */}
+
+SDK 支援由 Broker App 配置分享平台。使用者在 SDK 內觸發分享時，SDK 將分享內容封裝為 `LBWhaleAppShareInfoModel`，透過對應平台的 `shareEvent` 回調交給 Broker App，由 Broker App 呼叫第三方 SDK 完成實際分享。
+
+#### 配置分享平台 {/* configure-share-platforms */}
+
+透過 `LBWhaleAppExtraConfig.sharePlatforms` 註冊分享平台，SDK 按陣列順序展示。使用字典配置時，對應 key 為 `LBAPPSDKConfigKeySharePlatforms`。
+
+```objective-c
+LBWhaleAppSharePlatform *wechat = [LBWhaleAppSharePlatform
+    modelWithPlatformName:[[LBWhaleAppConfigMultilingual alloc] initWithEn:@"WeChat" zhCN:@"微信" zhHK:@"微信"]
+    platformIconImage:[LBWhaleAppConfigThemeIcon themeIconWithLight:[UIImage imageNamed:@"wechat_light"]
+                                                               dark:[UIImage imageNamed:@"wechat_dark"]]
+    availableShareTypes:LBWhaleSDKShareTypeImage | LBWhaleSDKShareTypeWebPage
+    shareEvent:^(LBWhaleAppShareInfoModel *content) {
+        // Broker App 呼叫微信 SDK 完成分享
+        [self shareToWeChatWithContent:content];
+    }];
+
+LBWhaleAppSharePlatform *instagram = [LBWhaleAppSharePlatform
+    modelWithPlatformName:[[LBWhaleAppConfigMultilingual alloc] initWithEn:@"Instagram" zhCN:@"Instagram" zhHK:@"Instagram"]
+    platformIconImage:[LBWhaleAppConfigThemeIcon themeIconWithLight:[UIImage imageNamed:@"instagram"] dark:nil]
+    availableShareTypes:LBWhaleSDKShareTypeImage
+    shareEvent:^(LBWhaleAppShareInfoModel *content) {
+        [self shareToInstagramWithContent:content];
+    }];
+
+LBWhaleAppExtraConfig *extraConfig = [[LBWhaleAppExtraConfig alloc] init];
+extraConfig.sharePlatforms = @[wechat, instagram];
+```
+
+圖示透過 `LBWhaleAppConfigThemeIcon` 提供明暗兩套，未設定深色圖示時自動回退使用淺色圖示。建議使用正方形圖片，尺寸 120 × 120 px（即 40 × 40 pt @3x）。
+
+#### 分享形態與平台過濾 {/* share-type-filtering */}
+
+`availableShareTypes` 宣告平台支援的分享內容型別，可透過位元運算組合：
+
+- `LBWhaleSDKShareTypeImage`：僅支援圖片，如 Instagram。
+- `LBWhaleSDKShareTypeWebPage`：僅支援網頁連結，如 X/Twitter。
+- `LBWhaleSDKShareTypeImage | LBWhaleSDKShareTypeWebPage`：圖片與網頁連結均支援，如微信。
+
+SDK 按當前的分享形態過濾，只展示宣告支援該形態的平台：
+
+| 分享入口 | 形態判定 |
+| --- | --- |
+| 帶「連結 / 圖片」切換的分享面板（如個股詳情、行情截圖） | 跟隨使用者當前選中的形態 |
+| 圖片卡片分享入口（如盈虧海報、持倉分享） | 固定為圖片形態 |
+| 無切換的連結分享面板（如社區文章、資訊、公告） | 按分享內容有無連結判定 |
+
+同時宣告兩種型別的平台在兩種形態下均可見；只宣告一種型別的平台只在對應形態下出現。
+
+#### 分享內容模型 {/* share-info-model */}
+
+`LBWhaleAppShareInfoModel` 透過 `webPageURL` 是否為空區分兩種分享形態：
+
+- `webPageURL` 不為空：網頁連結分享。`title`、`desc` 描述網頁內容，`image` 或 `imageUrl` 為頁面縮圖。典型場景為社區文章、個股詳情頁分享。
+- `webPageURL` 為空：純圖片分享，通常只攜帶 `image` 或 `imageUrl`。典型場景為盈虧分析海報、個股行情截圖分享。
+
+`image` 與 `imageUrl` 表示同一張圖片，優先使用 `image`；`image` 為空時，再由 Broker App 下載 `imageUrl`。
+
+```objective-c
+@interface LBWhaleAppShareInfoModel : NSObject
+
+/// 分享標題。網頁分享場景下為頁面標題；純圖片分享場景下通常為空
+@property (nonatomic, copy, readonly) NSString *title;
+/// 分享摘要。網頁分享場景下為頁面簡介；純圖片分享場景下通常為空
+@property (nonatomic, copy, readonly) NSString *desc;
+/// 本地圖片物件。純圖片分享場景下為主體內容；網頁分享場景下為頁面縮圖
+@property (nonatomic, strong, readonly) UIImage *image;
+/// 網路圖片地址（HTTP），image 為空時使用，需 Broker App 自行下載
+@property (nonatomic, strong, readonly) NSString *imageUrl;
+/// 目標網頁連結。不為空表示網頁連結分享；為空表示純圖片分享
+@property (nonatomic, copy, readonly) NSString *webPageURL;
+
+@end
+```
+
+<Note>
+Broker App 需要自行整合對應的第三方分享 SDK，並在 `Info.plist` 中配置所需的 URL Scheme。
+</Note>
 
 ## 訊息推送 {/* message-push */}
 
@@ -622,10 +758,28 @@ NSError *error = [LBWhaleApp.pushService handleNotificationClickWithInfo:customR
 }];
 if (!error) {
     // SDK 已處理通知響應
+} else if (error.code == NotificationErrorMissingPushLink) {
+    // 是 Whale 推送但未攜帶跳轉連結，可忽略或上報監控
 } else {
     // 處理錯誤或由 Broker App 自行處理
 }
 ```
+
+`NotificationErrorMissingPushLink` 表示訊息確屬 Whale 推送，但訊息體內跳轉連結為空，使用者側表現為點擊通知後沒有跳轉。
+
+### 重新整理訊息未讀數 {/* refresh-unread-message-count */}
+
+SDK 首頁右上角訊息中心的未讀角標會在以下時機自動重新整理：App 回到前臺、登入、網路恢復，以及 Broker App 將 Whale 推送交給 SDK 處理時（`handleSystemDelegateUserNotificationCenter:willPresentNotification:` 或 `sdkShowTipWithNotificationInfo:routerHandler:` 返回 `nil`）。
+
+如果 App 在前臺收到 Whale 推送（可用 `checkIsLBNotificationWithUserInfo:` 判斷），但沒有交給上述方法處理，例如由 Broker App 自行展示，SDK 無法感知新訊息，角標不會更新。此時請呼叫：
+
+```objective-c
+[LBWhaleApp.pushService refreshUnreadMessageCount];
+```
+
+- 無返回值、無回調，可在任意執行緒呼叫。
+- SDK 未啟動時呼叫不做任何事。
+- 短時間內連續呼叫會被合併，不會產生重複請求。
 
 ## API 文件 {/* api-reference */}
 
@@ -641,10 +795,12 @@ SDK 的主入口類，提供啟動、登出和頁面路由等核心功能。
 | `pushService` | 共享的 `LBWhaleAppPushService` 例項 |
 | `config` | 當前啟動配置 |
 | `sdkStatus` | `NotStarted`、`Starting`、`Started` 或 `IsDestroying` |
+| `isStarted` | 是否已啟動完成，等價於 `sdkStatus == LBWhaleAppStatusStarted` |
 | `startWithConfig:` | 非同步啟動 SDK |
 | `logoutAndDestroy` | 登出並釋放 SDK 資源 |
 | `pushURL:...` / `presentURL:...` | 開啟 SDK 頁面，可帶引數、轉場動畫和結果回調 |
 | `requiredAppInterfaceOrientationMask` | 當前 SDK 頁面需要的螢幕方向；非 SDK 頁面返回 `0` |
+| `statusBarHiddenRequired` | SDK 當前是否要求 Broker App 隱藏狀態列，見 [橫屏頁面狀態列](#landscape-status-bar) |
 
 ```objective-c
 /// SDK 執行狀態
@@ -665,6 +821,8 @@ typedef enum : NSUInteger {
 @property (nonatomic, strong, readonly, class) LBWhaleAppConfig *config;
 /// SDK 當前執行狀態
 @property (nonatomic, assign, readonly, class) LBWhaleAppStatus sdkStatus;
+/// SDK 是否已啟動完成，等價於 sdkStatus == LBWhaleAppStatusStarted
+@property (nonatomic, assign, readonly, class) BOOL isStarted;
 
 /// 傳入配置資訊並啟動 SDK
 + (void)startWithConfig:(LBWhaleAppConfig *)config;
@@ -705,6 +863,10 @@ typedef enum : NSUInteger {
 /// SDK 需要支援的 UIInterfaceOrientationMask
 + (NSUInteger)requiredAppInterfaceOrientationMask;
 
+/// SDK 當前是否要求 Broker App 隱藏狀態列
+/// 僅 Info.plist 中 UIViewControllerBasedStatusBarAppearance = NO 時可能為 YES，其餘情況恆為 NO
+@property (class, nonatomic, assign, readonly) BOOL statusBarHiddenRequired;
+
 @end
 ```
 
@@ -715,11 +877,12 @@ SDK 啟動配置，包含身份憑證、介面選項和事件回調代理。透�
 ```objective-c
 @interface LBWhaleAppConfig : NSObject
 
-/// 初始化 SDK 配置
+/// 模型方式初始化（推薦）
 /// - appKey / appSecret / appId / defaultAccountChannel / webDomainPrefix — 由 Whale 提供
-/// - token / refreshToken — 由 Whale 服務端生成的使用者身份憑證，SDK 執行中自動重新整理後透過 delegate 回調新 token
-/// - delegate — SDK 事件回調代理，可為 nil
-/// - extraCustomConfig — 可選高階配置，詳見「自定義引數」章節
+/// - token / refreshToken — 由 Whale 服務端生成的使用者身份憑證；SDK 執行中自動重新整理並一併輪換，
+///   透過 delegate 回調最新憑證，Broker App 需儲存用於下次啟動
+/// - delegate — SDK 事件回調代理，同時遵守 LBWhaleAppDelegate 與 LBWhaleAppRouterDelegate，可為 nil
+/// - extraConfigModel — 可選高階配置，詳見「LBWhaleAppExtraConfig」
 - (instancetype)initAppKey:(NSString *)appKey
                   appSecret:(NSString *)appSecret
                       appId:(NSString *)appId
@@ -728,8 +891,24 @@ SDK 啟動配置，包含身份憑證、介面選項和事件回調代理。透�
             webDomainPrefix:(NSString *)webDomainPrefix
                       token:(NSString *)token
                refreshToken:(NSString *)refreshToken
-                   delegate:(nullable id<LBWhaleAppDelegate>)delegate
+                   delegate:(nullable id<LBWhaleAppDelegate, LBWhaleAppRouterDelegate>)delegate
+           extraConfigModel:(nullable LBWhaleAppExtraConfig *)extraConfigModel;
+
+/// 字典方式初始化（相容舊版）
+/// - extraCustomConfig — 可選高階配置，詳見「自定義引數」
+- (instancetype)initAppKey:(NSString *)appKey
+                  appSecret:(NSString *)appSecret
+                      appId:(NSString *)appId
+                    appName:(LBWhaleAppConfigMultilingual *)appName
+      defaultAccountChannel:(NSString *)defaultAccountChannel
+            webDomainPrefix:(NSString *)webDomainPrefix
+                      token:(NSString *)token
+               refreshToken:(NSString *)refreshToken
+                   delegate:(nullable id<LBWhaleAppDelegate, LBWhaleAppRouterDelegate>)delegate
           extraCustomConfig:(nullable NSDictionary *)extraCustomConfig;
+
+/// 以上兩個方法各有一個末尾追加 env: 引數的過載，用於指定執行環境，指定後不可修改
+/// initAppKey:...extraConfigModel:env: / initAppKey:...extraCustomConfig:env:
 
 /// app key，由 Whale 提供
 @property (nonatomic, copy, readonly) NSString *appKey;
@@ -748,7 +927,7 @@ SDK 啟動配置，包含身份憑證、介面選項和事件回調代理。透�
 /// 使用者身份 refresh token，由 Whale 服務端動態生成並提供
 @property (nonatomic, copy, readonly) NSString *refreshToken;
 /// SDK 事件回調代理
-@property (nonatomic, weak, readonly, nullable) id<LBWhaleAppDelegate> delegate;
+@property (nonatomic, weak, readonly, nullable) id<LBWhaleAppDelegate, LBWhaleAppRouterDelegate> delegate;
 /// SDK 頁面進入與退出回調代理
 @property (nonatomic, weak, nullable) id<LBWhaleAppUIDelegate> sdkUIDelegate;
 /// 額外自定義配置，配置引數見「自定義引數」
@@ -760,8 +939,94 @@ SDK 啟動配置，包含身份憑證、介面選項和事件回調代理。透�
 @property (nonatomic, assign) LBWhaleAppConfigLanguage language;
 /// 漲跌顏色配置（預設為 SDK 內部管理）
 @property (nonatomic, assign) LBWhaleAppConfigPriceColor priceColorType;
-/// 執行環境，預設生產環境；一般不需要修改
-@property (nonatomic, assign) LBWhaleAppConfigEnv env;
+/// 執行環境，預設生產環境；唯讀，僅可在初始化時透過帶 env: 的方法指定
+@property (nonatomic, assign, readonly) LBWhaleAppConfigEnv env;
+
+@end
+```
+
+### LBWhaleAppExtraConfig {/* lb-whale-app-extra-config */}
+
+模型方式的可選高階配置，透過 `initAppKey:...extraConfigModel:` 傳入。與字典方式的 `extraCustomConfig:` 等價但型別安全，二者選其一即可。全部欄位均為可選，未設定時使用 SDK 預設值。
+
+```objective-c
+@interface LBWhaleAppExtraConfig : NSObject
+
+/// 自定義裝置 ID（不設定時 SDK 自動生成）
+@property (nonatomic, copy, nullable) NSString *deviceId;
+/// 自定義快取目錄，預設為 {NSLibraryDirectory}/LBWhaleApp
+@property (nonatomic, copy, nullable) NSString *fileDirectory;
+/// 等寬字型（常規）
+@property (nonatomic, strong, nullable) UIFontDescriptor *monospaced;
+/// 等寬字型（粗體）
+@property (nonatomic, strong, nullable) UIFontDescriptor *monospacedBold;
+/// 像素字型，用於價格、漲跌幅等數字場景
+@property (nonatomic, strong, nullable) UIFontDescriptor *crypto;
+/// 分享平台列表，按陣列順序展示，見「分享」
+@property (nonatomic, strong, nullable) NSArray<LBWhaleAppSharePlatform *> *sharePlatforms;
+/// 禁用 SDK DEBUG 彩蛋，預設不禁用
+@property (nonatomic, assign) BOOL disableDebugEgg;
+/// 禁用 IDFA 讀取與 ATT 授權彈框，預設不禁用
+@property (nonatomic, assign) BOOL disableIDFA;
+/// SDK 等待 Broker App 回調的超時時間（秒）；token 重新整理兜底回調預設 30 秒
+@property (nonatomic, strong, nullable) NSNumber *callBacktimeOut;
+/// 自定義推送 tip 顏色，key 與「自定義引數」中的顏色 key 相同
+@property (nonatomic, strong, nullable) NSDictionary<LBAPPSDKColorConfig, NSDictionary<LBAPPSDKColorConfig, NSString *> *> *customColors;
+
+@end
+```
+
+```objective-c
+LBWhaleAppExtraConfig *extraConfig = [[LBWhaleAppExtraConfig alloc] init];
+extraConfig.disableDebugEgg = YES;
+extraConfig.crypto = [[UIFontDescriptor alloc] fontDescriptorWithName:@"YourCustomFont-Crypto" size:0];
+extraConfig.customColors = @{
+    LBAPPSDKConfigKeyColor: @{
+        LBAPPSDKConfigKeyPushTipView: @{
+            LBAPPSDKConfigKeyPTVOrderCompleted: @{
+                LBAPPSDKConfigKeyColorLight: @"#777C7D",
+                LBAPPSDKConfigKeyColorDark: @"#2A3233"
+            }
+        }
+    }
+};
+extraConfig.sharePlatforms = @[wechat];
+```
+
+### LBWhaleAppSharePlatform {/* lb-whale-app-share-platform */}
+
+分享平台配置，描述一個分享渠道的名稱、圖示、支援的內容型別及分享回調，用法見 [分享](#share)。
+
+```objective-c
+/// 分享事件回調，由 Broker App 執行具體的分享邏輯
+typedef void(^LBWhaleAppShareEventBlock)(LBWhaleAppShareInfoModel * __nonnull shareInfo);
+
+@interface LBWhaleAppConfigThemeIcon : NSObject
+
+/// 淺色模式圖示
+@property (nonatomic, strong) UIImage *iconImageLight;
+/// 深色模式圖示，未設定時自動回退使用 iconImageLight
+@property (nonatomic, strong) UIImage *iconImageDark;
+
++ (instancetype)themeIconWithLight:(UIImage *)iconImageLight dark:(UIImage *_Nullable)iconImageDark;
+
+@end
+
+@interface LBWhaleAppSharePlatform : NSObject
+
+/// 平台名稱（多語言），SDK 根據當前語言展示
+@property (nonatomic, strong, readonly) LBWhaleAppConfigMultilingual *platformName;
+/// 平台圖示（明暗適配）
+@property (nonatomic, strong, readonly) LBWhaleAppConfigThemeIcon *platformIconImage;
+/// 平台支援的分享內容型別，可透過位元運算組合
+@property (nonatomic, assign, readonly) LBWhaleSDKShareType availableShareTypes;
+/// 分享事件回調，使用者在 SDK 內選擇該平台時觸發
+@property (nonatomic, copy, readonly) LBWhaleAppShareEventBlock shareEvent;
+
++ (instancetype)modelWithPlatformName:(LBWhaleAppConfigMultilingual *)platformName
+                    platformIconImage:(LBWhaleAppConfigThemeIcon *)platformIconImage
+                  availableShareTypes:(LBWhaleSDKShareType)availableShareTypes
+                           shareEvent:(LBWhaleAppShareEventBlock)shareEvent;
 
 @end
 ```
@@ -776,7 +1041,8 @@ SDK 啟動配置，包含身份憑證、介面選項和事件回調代理。透�
 | `LBAPPSDKConfigDebugEggDisable` | `NSNumber` 布林值 | 禁用系統 debug 資訊彩蛋 |
 | `LBAPPSDKConfigKeyDeviceId` | `NSString` | 傳入專案自定義的裝置標識 |
 | `LBAPPSDKConfigKeyFileDirectory` | `NSString` | 覆蓋 SDK 快取目錄 |
-| `LBAPPSDKConfigKeyRefreshTokenResolverTimeout` | `NSNumber` 秒數 | 調整 token 重新整理兜底回調的等待時間 |
+| `LBAPPSDKConfigCallbackTimeoutKey` | `NSNumber` 秒數 | SDK 等待 Broker App 非同步回調的超時時間；token 重新整理兜底回調預設 30 秒 |
+| `LBAPPSDKConfigKeySharePlatforms` | `LBWhaleAppSharePlatform` 陣列 | 分享平台列表，見 [分享](#share) |
 | `LBAPPSDKConfigKeyColor` | 巢狀字典 | 自定義支援的推送 tip 顏色 |
 | `LBAPPSDKConfigKeyFontCrypto` | `UIFontDescriptor` | 替換行情數字字型 |
 | `LBAPPSDKConfigKeyFontMonospaced` | `UIFontDescriptor` | 替換常規等寬字型 |
@@ -847,8 +1113,10 @@ SDK 啟動配置，包含身份憑證、介面選項和事件回調代理。透�
     LBAPPSDKConfigKeyDeviceId: @"CUSTOM DEVICEID STRING",
     // 自定義的快取目錄，如未指定，預設為 {NSLibraryDirectory}/LBWhaleApp
     LBAPPSDKConfigKeyFileDirectory: @"CUSTOM FILE DIRECTORY",
-    // token 重新整理兜底回調的等待時間，單位秒；預設 30 秒
-    LBAPPSDKConfigKeyRefreshTokenResolverTimeout: @30,
+    // SDK 等待 Broker App 非同步回調的超時時間，單位秒；token 重新整理兜底回調預設 30 秒
+    LBAPPSDKConfigCallbackTimeoutKey: @30,
+    // 分享平台列表，見「分享」
+    LBAPPSDKConfigKeySharePlatforms: @[wechat],
     // 自定義字型配置
     LBAPPSDKConfigKeyFontCrypto: [[UIFontDescriptor alloc] fontDescriptorWithName:@"YourCustomFont-Crypto" size:0],
     LBAPPSDKConfigKeyFontMonospaced: [[UIFontDescriptor alloc] fontDescriptorWithName:@"YourCustomFont-Monospaced" size:0],
@@ -858,7 +1126,7 @@ SDK 啟動配置，包含身份憑證、介面選項和事件回調代理。透�
 
 ### 自定義字型配置 {/* custom-font-configuration */}
 
-SDK 支援自定義字型配置，允許 Broker App 替換 SDK 內建字型。透過在 `extraCustomConfig` 中配置字型映射，可以將 SDK 使用的字型替換為自定義字型。
+SDK 支援自定義字型配置，允許 Broker App 替換 SDK 內建字型。透過在 `extraCustomConfig` 中配置字型映射，可以將 SDK 使用的字型替換為自定義字型。使用模型方式時，分別設定 `LBWhaleAppExtraConfig` 的 `monospaced`、`monospacedBold` 和 `crypto` 即可。
 
 #### 配置方法 {/* configuration-method */}
 
@@ -909,7 +1177,7 @@ LBWhaleAppConfig *config = [[LBWhaleAppConfig alloc] initAppKey:@"YOUR_APP_KEY"
 
 ### LBWhaleAppConfigMultilingual {/* lb-whale-app-config-multilingual */}
 
-App 名稱多語言文字配置類。
+多語言文字配置類，用於 App 名稱、分享平台名稱等。至少需要提供英文；當前語言無對應文字時，自動回退到英文。
 
 ```objective-c
 @interface LBWhaleAppConfigMultilingual : NSObject
@@ -917,8 +1185,6 @@ App 名稱多語言文字配置類。
 @property (nonatomic, copy, readonly) NSString *en;
 @property (nonatomic, copy, readonly, nullable) NSString *zhCN;
 @property (nonatomic, copy, readonly, nullable) NSString *zhHK;
-/// 根據當前語言返回對應文字
-@property (nonatomic, readonly) NSString *currentLanguageText;
 
 - (instancetype)initWithEn:(NSString *)en
                       zhCN:(nullable NSString *)zhCN
@@ -972,7 +1238,18 @@ typedef NS_ENUM(NSInteger, LBWhaleAppConfigEnv) {
 };
 ```
 
-除非 Whale 專案團隊明確提供了非生產環境配置，否則不要修改 `config.env`。
+除非 Whale 專案團隊明確提供了非生產環境配置，否則不要使用帶 `env:` 引數的初始化方法指定執行環境。
+
+### LBWhaleSDKShareType - 分享內容型別 {/* share-type */}
+
+```objective-c
+/// 分享內容型別，可透過位元運算組合
+typedef NS_ENUM(NSInteger, LBWhaleSDKShareType) {
+    LBWhaleSDKShareTypeUnknown = 0,       ///< 未知型別
+    LBWhaleSDKShareTypeImage   = 1,       ///< 圖片
+    LBWhaleSDKShareTypeWebPage = 1 << 1   ///< 網頁連結
+};
+```
 
 ### 代理協議 {/* delegate-protocols */}
 
@@ -985,12 +1262,17 @@ SDK 事件回調代理。
 
 @optional
 
-/// SDK token 自動續期後的通知回調；續期與有效期仍由 WhaleAppSDK 內部管理
-/// - Parameter token: 重新整理後的新 token，Broker App 通常無需自行儲存或繼續重新整理
-- (void)lbWhaleAppTokenDidChange:(nonnull NSString *)token;
+/// SDK token 自動重新整理後回調，token 與 refreshToken 一併輪換，兩者都需儲存用於下次啟動
+/// 實現本方法後，舊的 lbWhaleAppTokenDidChange: 不再回調
+- (void)lbWhaleAppTokenDidChange:(nonnull NSString *)token refreshToken:(nonnull NSString *)refreshToken;
 
-/// SDK 執行中報錯
-/// - Parameter error: 錯誤資訊
+/// 已廢棄：不會返回輪換後的 refreshToken，請改用 lbWhaleAppTokenDidChange:refreshToken:
+/// 僅在未實現新方法時回調，兩者只會觸發其一
+- (void)lbWhaleAppTokenDidChange:(nonnull NSString *)token
+    DEPRECATED_MSG_ATTRIBUTE("请改用 lbWhaleAppTokenDidChange:refreshToken:，并同时保存 refreshToken");
+
+/// SDK 啟動完成後執行期的錯誤回調，僅回調需要 Broker App 處理的錯誤
+/// 只會收到 RefreshTokenExpired、InvalidAppKey、InvalidAppSecret 三種原因，用 error.lbWhaleAppErrorReason 區分
 - (void)lbWhaleAppDidRunInError:(nonnull NSError *)error;
 
 /// SDK 啟動失敗
@@ -1000,24 +1282,18 @@ SDK 事件回調代理。
 /// SDK 啟動成功
 - (void)lbWhaleAppDidFinishLaunching;
 
-/// SDK 請求 Broker App 開啟 SDK 自身無法處理的 URL（包含 Broker App 使用 SDK 開啟 SDK 內頁面以及 SDK 內部開啟服務端配置 URL 兩種場景）
-/// - Parameter openUrl: url 連結
-- (void)lbWhaleAppSDKDidRequestOpenURL:(NSString *)openUrl;
-
 /// SDK 詢問 Broker App 是否支援開啟某個 URL
 /// 當 SDK 無法識別該 URL 時觸發，Broker App 可在此返回 YES 以接管後續的開啟動作
 /// - Parameter url: 待檢查的 URL
 /// - Returns: Broker App 是否支援開啟該 URL
-- (BOOL)lbWhaleAppSDKCanOpenURL:(NSString *)url;
-
-/// SDK 即將銷燬
-- (void)lbWhaleAppWillDestroy;
+- (BOOL)lbWhaleAppSDKCanOpenURL:(nonnull NSString *)url;
 
 /// SDK 內建 token 重新整理失敗後的兜底回調；必須在超時前呼叫 resolveCompleted
-- (void)lbWhaleAppRefreshTokenExpiredWithResolver:(void(^)(NSString *token, NSString *refreshToken))resolveCompleted;
+/// token 與 refreshToken 均非空時 SDK 繼續重發掛起的請求，否則走失敗流程
+- (void)lbWhaleAppRefreshTokenExpiredWithResolver:(void(^ _Nonnull)(NSString *_Nonnull token, NSString *_Nonnull refreshToken))resolveCompleted;
 
-/// SDK 埋點事件回調，Broker App 可據此接入自有埋點體系
-- (void)lbWhaleAppAnalyticsEventWithName:(NSString *)name properties:(NSDictionary *)properties;
+/// SDK 埋點事件回調，Broker App 可據此接入自有埋點體系；回調執行緒非主執行緒
+- (void)lbWhaleAppAnalyticsEventWithName:(NSString *_Nonnull)name properties:(NSDictionary *_Nonnull)properties;
 
 /// H5 透過 SDK 請求呼叫 Broker App 原生能力（H5 側 JSBridge：lbCallSourceApp）
 /// SDK 在主執行緒發起；completion 可在任意執行緒呼叫，但必須且僅呼叫一次，SDK 內部切主執行緒後透傳給 H5
@@ -1028,18 +1304,40 @@ SDK 事件回調代理。
 @end
 ```
 
+### LBWhaleAppRouterDelegate {/* lb-whale-app-router-delegate */}
+
+SDK 路由事件回調代理，與 `LBWhaleAppDelegate` 由同一物件實現，在初始化 `LBWhaleAppConfig` 時一併傳入。
+
+```objective-c
+@protocol LBWhaleAppRouterDelegate <NSObject>
+
+@optional
+
+/// SDK 請求 Broker App 開啟 SDK 自身無法處理的 URL（包含 Broker App 使用 SDK 開啟 SDK 內頁面以及 SDK 內部開啟服務端配置 URL 兩種場景）
+/// - Parameter openUrl: url 連結
+- (void)lbWhaleAppSDKDidRequestOpenURL:(nonnull NSString *)openUrl;
+
+@end
+```
+
 ### LBWhaleAppUIDelegate {/* lb-whale-app-ui-delegate */}
 
-SDK 頁面進入與退出回調。兩個方法均在主執行緒觸發。
+SDK UI 生命週期回調，透過 `LBWhaleAppConfig.sdkUIDelegate` 設定。所有方法均為可選，且在主執行緒觸發。
 
 ```objective-c
 @protocol LBWhaleAppUIDelegate <NSObject>
+
+@optional
 
 /// 第一個 SDK 頁面開啟時觸發
 - (void)lbWhaleAppEnterSdkPage;
 
 /// 最後一個 SDK 頁面關閉時觸發
 - (void)lbWhaleAppExitSdkPage;
+
+/// SDK 對隱藏狀態列的訴求發生變化時觸發，僅在 UIViewControllerBasedStatusBarAppearance = NO 時回調
+/// 見「橫屏頁面狀態列」
+- (void)lbWhaleAppStatusBarHiddenRequirementDidChange:(BOOL)required;
 
 @end
 ```
@@ -1055,11 +1353,14 @@ SDK 頁面進入與退出回調。兩個方法均在主執行緒觸發。
 /// - NotificationErrorNotStarted： SDK 未啟動丟擲的錯誤碼
 /// - NotificationErrorNonSDK： SDK 無法處理通知型別時丟擲的錯誤碼
 /// - NotificationErrorPushStartFailed：SDK 通知推送啟動失敗時丟擲的錯誤碼
+/// - NotificationErrorMissingPushLink：是 Whale 推送但訊息體內跳轉連結為空時丟擲的錯誤碼
 ///
+/// 推送處理方法返回 nil 表示 SDK 已受理該通知，Broker App 無需再處理
 typedef enum : NSInteger {
     NotificationErrorNotStarted    = 99990,  ///< SDK 未啟動
     NotificationErrorNonSDK,                 ///< SDK 無法處理的通知型別
     NotificationErrorPushStartFailed,        ///< 推送服務啟動失敗（僅 startWithKey:andSecret:andCompleted: 返回）
+    NotificationErrorMissingPushLink,        ///< 是 Whale 推送但未攜帶跳轉連結（僅點擊類方法返回）
 } LBWhaleNotificationHandlingErrorCode;
 
 @interface LBWhaleAppPushService : NSObject
@@ -1097,6 +1398,9 @@ typedef enum : NSInteger {
 - (NSError *_Nullable)handleSystemDelegateUserNotificationCenter:(UNUserNotificationCenter *)center
                                  didReceiveNotificationResponse:(UNNotificationResponse *)response;
 
+/// 重新整理訊息中心未讀數角標；無返回值、無回調，可在任意執行緒呼叫，SDK 未啟動時為空操作
+- (void)refreshUnreadMessageCount;
+
 /// 自定義推送處理（使用服務端訊息字典）
 - (NSError *_Nullable)sdkShowTipWithNotificationInfo:(NSDictionary *)notification
                                        routerHandler:(void (^_Nullable)(NSString *routerUrl))routerHandler;
@@ -1105,6 +1409,61 @@ typedef enum : NSInteger {
 
 @end
 ```
+
+### 錯誤處理 {/* error-handling */}
+
+SDK 產生的所有 `NSError` 的 `domain` 均為 `LBWhaleAppErrorDomain`（值為 `@"LBWhaleApp"`），採用兩層結構：
+
+- `error.code` 表示應走哪條大分支，取值為 `400`、`401`、`403`、`500` 或 `999xx`。
+- `error.lbWhaleAppErrorReason` 表示具體原因，用於精細處理。
+
+只按 `error.code` 分支的寫法始終有效，需要精細處理時再讀取 reason。處理 reason 時必須保留兜底分支。
+
+```objective-c
+typedef NS_ENUM(NSInteger, LBWhaleAppErrorReason) {
+    /// 未攜帶具體原因，可能來自更早版本的 SDK，或該 error 並非由 SDK 產生（如頁面路由失敗）
+    LBWhaleAppErrorReasonUnknown = 0,
+
+    // 接入與呼叫問題（code 400）—— 應修改接入程式碼而非重試
+    LBWhaleAppErrorReasonInvalidConfig    = 1001,  ///< 必填配置欄位缺失，欄位名見 LBWhaleAppErrorFieldKey
+    LBWhaleAppErrorReasonAlreadyStarted   = 1002,  ///< 重複呼叫 startWithConfig:
+    LBWhaleAppErrorReasonNotInitialized   = 1003,  ///< SDK 未啟動，呼叫前應先判斷 LBWhaleApp.isStarted
+    LBWhaleAppErrorReasonStarting         = 1004,  ///< SDK 正在啟動中，可等待 lbWhaleAppDidFinishLaunching 後重試
+    LBWhaleAppErrorReasonDestroying       = 1005,  ///< SDK 正在銷燬中
+
+    // Broker 憑證（code 403）—— 重試不會恢復
+    LBWhaleAppErrorReasonInvalidAppKey    = 2001,  ///< appKey 校驗不通過，請核對是否正確且與執行環境匹配
+    LBWhaleAppErrorReasonInvalidAppSecret = 2002,  ///< appSecret 校驗不通過，請核對是否正確且與執行環境匹配
+
+    // 使用者憑證（code 401）
+    LBWhaleAppErrorReasonTokenExpired        = 3001,  ///< 啟動時傳入的 token 已過期，換新 token 後可重新啟動
+    LBWhaleAppErrorReasonInvalidToken        = 3002,  ///< 啟動時傳入的 token 無效，換新 token 後可重新啟動
+    LBWhaleAppErrorReasonRefreshTokenExpired = 3003,  ///< 登入態徹底失效，必須登出並重新登入
+
+    // 服務端 / 網路（code 500）
+    LBWhaleAppErrorReasonSyncAccountFailed = 4001,  ///< 帳戶狀態同步失敗，多為網路異常，可重試，不要登出
+    LBWhaleAppErrorReasonRequestFailed     = 4002,  ///< 介面請求失敗，可重試
+    LBWhaleAppErrorReasonInternalError     = 4003,  ///< SDK 內部異常，請連同 NSUnderlyingErrorKey 反饋給 Whale
+
+    // 推送處理（code 999xx）
+    LBWhaleAppErrorReasonUnrecognizedPushMessage = 5001,  ///< 非 Whale 推送，屬正常分支，Broker App 自行處理
+    LBWhaleAppErrorReasonPushServiceStartFailed  = 5002,  ///< 推送服務啟動失敗
+    LBWhaleAppErrorReasonMissingPushLink         = 5003,  ///< 是 Whale 推送但未攜帶跳轉連結
+};
+
+@interface NSError (LBWhaleApp)
+/// 讀取具體錯誤原因；非 SDK 錯誤或未攜帶時返回 LBWhaleAppErrorReasonUnknown
+@property (nonatomic, assign, readonly) LBWhaleAppErrorReason lbWhaleAppErrorReason;
+@end
+```
+
+`error.userInfo` 可能攜帶以下附加資訊：
+
+| Key | 型別 | 說明 |
+| --- | --- | --- |
+| `LBWhaleAppErrorReasonKey` | `NSNumber` | 具體原因，建議直接用 `error.lbWhaleAppErrorReason` 讀取 |
+| `LBWhaleAppErrorFieldKey` | `NSString` | 缺失的配置欄位名，僅 `InvalidConfig` 攜帶 |
+| `LBWhaleAppErrorServerCodeKey` | `NSNumber` | 請求失敗時的原始錯誤碼，僅用於反饋定位，不要用於業務分支 |
 
 ### 其他注意事項 {/* additional-notes */}
 
@@ -1130,10 +1489,12 @@ spec.dependency 'IQKeyboardManager', '>= 6.5.9'
 
 - 冷啟動、熱啟動和重複開啟 WhaleAppSDK 頁面均正常。
 - `lbWhaleAppDidFinishLaunching` 觸發前不呼叫 `pushURL:`/`presentURL:` 等依賴 SDK 狀態的方法。
-- 401 鑑權失效（異地登入、refresh token 過期）時已呼叫 `logoutAndDestroy` 並引導重新登入；SDK 自動續期無需 Broker App 介入。
+- `lbWhaleAppTokenDidChange:refreshToken:` 回調的 token 與 refreshToken 均已儲存，下次啟動使用最新憑證。
+- `lbWhaleAppDidRunInError:` 收到 `RefreshTokenExpired` 時已呼叫 `logoutAndDestroy` 並引導重新登入，`InvalidAppKey` / `InvalidAppSecret` 時已銷燬 SDK；按 reason 分支時保留了兜底分支。
 - 主題、語言、漲跌色切換（`LBWhaleApp.config` 對應屬性）符合產品要求。
 - SDK 內建推送與 Broker 自有推送兩種場景下，冷啟動、前臺、後臺點擊通知的跳轉路徑均已驗證。
 - 登出（`logoutAndDestroy`）後 SDK 頁面關閉、網路活動停止、敏感狀態已釋放。
 - UAT 與生產使用各自的 `env`、憑證和推送渠道配置，未混用。
-- 需要橫屏的 SDK 頁面已透過 `requiredAppInterfaceOrientationMask` 正確轉發方向。
+- 需要橫屏的 SDK 頁面已透過 `requiredAppInterfaceOrientationMask` 正確轉發方向；`UIViewControllerBasedStatusBarAppearance = NO` 時已處理橫屏頁狀態列回調。
+- 已配置的分享平台在圖片、連結兩種分享形態下的展示與分享回調均已驗證。
 - 日誌未輸出 `appSecret`、完整 token 或 refresh token；`lbWhaleAppSDKDidRequestOpenURL:` 收到的 URL 已做 scheme/網域/白名單校驗。
