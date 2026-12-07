@@ -40,13 +40,14 @@ paths:
         - Amounts are returned per currency; do not add amounts in different currencies together.
         - We recommend always passing a `biz_date` range; without it the query scans all historical details and responds slowly.
 
-        ### Version notes
-
-        - This is v1: it returns `fee_amount` (total commission) and includes exception details such as reversals, revised additions, and after-cutoff rows. For figures based on the divide base (`divide_base_amount`) or without exception details, use the v2 endpoint `POST /v2/datasets/booking_billing_dcp_details`.
-
         ### Returns
 
         On success, returns the matching record list together with pagination information. See the response definition for the meaning of each returned column.
+
+        ### Version notes
+
+        - This is v1: it returns `fee_amount` (total commission) and includes exception details such as reversals, revised-new rows, and after-cutoff rows.
+        - For figures based on the divide base (`divide_base_amount`) or without exception details, use the v2 endpoint `POST /v2/datasets/booking_billing_dcp_details`.
       security:
         - bearerAuth: []
       requestBody:
@@ -63,7 +64,7 @@ paths:
                     biz_date:
                       type: object
                       description: |-
-                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Dates accept `YYYY-MM-DD` or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
+                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Use `YYYY-MM-DD` (recommended) or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
                       properties:
                         gte:
                           type: string
@@ -78,7 +79,7 @@ paths:
                       description: |-
                         Filters results by client.
 
-                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number `account_no` (such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
+                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number (returned as `origin_id`, such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
                     broker_code:
                       type: string
                       description: |-
@@ -219,7 +220,9 @@ paths:
                   description: Page number to retrieve, starting from `1`.
                 page_size:
                   type: integer
-                  description: Number of records to return per page.
+                  minimum: 1
+                  maximum: 200
+                  description: Number of records to return per page, up to `200`.
             example:
               filters: {}
               page: 1
@@ -323,7 +326,7 @@ paths:
                   list:
                     - biz_date: '20260713'
                       member_id: '1000000000000000000'
-                      real_name: 示例用户
+                      real_name: Sample User
                       origin_id: H00000000
                       broker_code: LB851987964599174
                       broker_team_code: DT0001
@@ -397,7 +400,7 @@ paths:
                     biz_date:
                       type: object
                       description: |-
-                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Dates accept `YYYY-MM-DD` or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
+                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Use `YYYY-MM-DD` (recommended) or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
                       properties:
                         gte:
                           type: string
@@ -412,7 +415,7 @@ paths:
                       description: |-
                         Filters results by client.
 
-                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number `account_no` (such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
+                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number (returned as `origin_id`, such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
                     broker_code:
                       type: string
                       description: |-
@@ -729,6 +732,7 @@ paths:
         ### Business notes
 
         - Stock (`biz_type` = `1`), options (`5`), OTC (`14`), fund (`-1`), IPO (`-2`), and virtual asset (`9`) details are covered; other business types do not appear in this dataset.
+        - For virtual asset rows, the trade amount, all amounts, and the currency are converted to the split currency.
         - For IPO rows, `trade_amount` is the allotted amount, not a traded amount.
         - Company commission `org_commission_amount` = divide base `divide_base_amount` - AE commission `broker_commission_amount`.
 
@@ -744,9 +748,9 @@ paths:
         ### Version notes
 
         - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_details` is unchanged and keeps its original columns.
-        - Difference from v1: the `fee_amount` (total commission) column is replaced by `divide_base_amount` (divide base), and company commission `org_commission_amount` = divide base - AE commission.
-        - Exception details (reversals, revised additions, and after-cutoff rows) are excluded. Query them through `POST /v2/datasets/booking_billing_dcp_exception_reports`. The daily, monthly, and annual report totals already include exception details, so the details total for the same period can differ from the reports; the difference is in the exception report.
-        - Virtual asset details are included (`biz_type` = `9`). For these rows, the trade amount, all amounts, and the currency are converted to the split currency.
+        - Difference from v1: the `fee_amount` (total commission) column is replaced by `divide_base_amount` (divide base).
+        - Exception details (reversals, revised-new rows, and after-cutoff rows) are excluded. Query them through `POST /v2/datasets/booking_billing_dcp_exception_reports`. The daily, monthly, and annual report totals already include exception details, so the details total for the same period can differ from the reports; the difference is in the exception report.
+        - Virtual asset details (`biz_type` = `9`) are added.
       security:
         - bearerAuth: []
       requestBody:
@@ -763,7 +767,7 @@ paths:
                     biz_date:
                       type: object
                       description: |-
-                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Dates accept `YYYY-MM-DD` or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
+                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Use `YYYY-MM-DD` (recommended) or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
                       properties:
                         gte:
                           type: string
@@ -778,7 +782,7 @@ paths:
                       description: |-
                         Filters results by client.
 
-                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number `account_no` (such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
+                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number (returned as `origin_id`, such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
                     broker_code:
                       type: string
                       description: |-
@@ -922,7 +926,9 @@ paths:
                   description: Page number to retrieve, starting from `1`.
                 page_size:
                   type: integer
-                  description: Number of records to return per page.
+                  minimum: 1
+                  maximum: 200
+                  description: Number of records to return per page, up to `200`.
             example:
               filters: {}
               page: 1
@@ -1087,10 +1093,10 @@ paths:
 
         ### Version notes
 
-        - This is the v2 endpoint. The v1 endpoint `POST /v1/datasets/booking_billing_dcp_details` is unchanged and keeps its original columns.
-        - Difference from v1: the `fee_amount` (total commission) column is replaced by `divide_base_amount` (divide base), and company commission `org_commission_amount` = divide base - AE commission.
-        - Exception details (reversals, revised additions, and after-cutoff rows) are excluded. Query them through `POST /v2/datasets/booking_billing_dcp_exception_reports`. The daily, monthly, and annual report totals already include exception details, so the details total for the same period can differ from the reports; the difference is in the exception report.
-        - Virtual asset details are included (`biz_type` = `9`). For these rows, the trade amount, all amounts, and the currency are converted to the split currency.
+        - This is the v2 endpoint. The v1 export endpoint `POST /v1/datasets/booking_billing_dcp_details/download` is unchanged and keeps its original columns.
+        - Difference from v1: the `fee_amount` (total commission) column is replaced by `divide_base_amount` (divide base).
+        - Exception details (reversals, revised-new rows, and after-cutoff rows) are excluded. Query them through `POST /v2/datasets/booking_billing_dcp_exception_reports`. The daily, monthly, and annual report totals already include exception details, so the details total for the same period can differ from the reports; the difference is in the exception report.
+        - Virtual asset details (`biz_type` = `9`) are added.
       security:
         - bearerAuth: []
       requestBody:
@@ -1107,7 +1113,7 @@ paths:
                     biz_date:
                       type: object
                       description: |-
-                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Dates accept `YYYY-MM-DD` or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
+                        Filters by a ledger date range. `gte` and `lte` are both inclusive, and either can be omitted. Use `YYYY-MM-DD` (recommended) or `YYYYMMDD`, for example `{"gte": "2026-07-01", "lte": "2026-07-31"}`.
                       properties:
                         gte:
                           type: string
@@ -1122,7 +1128,7 @@ paths:
                       description: |-
                         Filters results by client.
 
-                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number `account_no` (such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
+                        Pass the internal numeric ID `aaid` of the client's securities account, not the account number (returned as `origin_id`, such as `H00000000`) or the client ID `member_id`; one client can have several `aaid` values. If you only have the account number or client ID, omit this filter, query by date or other conditions, and then filter the returned rows by `origin_id` (account number) or `member_id`.
                     broker_code:
                       type: string
                       description: |-
