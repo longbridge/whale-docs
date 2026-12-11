@@ -1,0 +1,1464 @@
+openapi: 3.1.1
+info:
+  title: Longport Whale 券商 API
+  version: 1.0.0
+servers:
+  - url: https://b-api.longbridge.xyz
+    description: 测试环境
+  - url: https://b-api.lbkrs.com
+    description: 生产环境
+security:
+  - bearerAuth: []
+tags:
+  - name: 经纪人管理 (Broker Management)
+    description: 经纪人关系、团队、分成套餐、佣金分成等经纪人业务管理接口。
+paths:
+  /v1/datasets/booking_billing_dcp_details:
+    post:
+      operationId: booking_billing_dcp_details
+      summary: 佣金分成明细查询
+      tags:
+        - 经纪人管理 (Broker Management)
+      x-permission-key:
+        - b2b_billing.dcp_binding
+      x-lbonly: false
+      description: |-
+        按账务日期查询经纪人（AE）名下客户的逐笔佣金分成明细，用于核对每笔交易的佣金总额、经纪人佣金与券商佣金。
+
+        ### 请求参数
+
+        - 通过 `filters` 组合业务筛选条件（可选字段见下方 filters 字段说明），并使用 `page`、`page_size`、`orderBy` 控制分页与排序。
+
+        ### 业务说明
+
+        - 覆盖股票（`biz_type` 为 `1`）、期权（`5`）、场外交易（`14`）、基金（`-1`）及 IPO（`-2`）明细，其它业务类型不会出现在本数据集。
+        - IPO 行的 `trade_amount` 为中签金额，不是成交金额。
+        - 券商佣金 `org_commission_amount` = 佣金总额 `fee_amount` - 经纪人佣金 `broker_commission_amount`。
+
+        ### 使用提示
+
+        - 金额按币种分行返回，不同币种的金额不能直接相加。
+        - 建议始终传入 `biz_date` 区间；不传时会扫描全部历史明细，响应较慢。
+
+        ### 返回结果
+
+        成功时返回匹配的记录列表及分页信息。返回列含义见响应定义。
+
+        ### 版本说明
+
+        - 本接口为 v1，返回 `fee_amount`（佣金总额），且包含冲销、修正新增、截止后等例外明细。
+        - 如需按分佣基准（`divide_base_amount`）口径统计、排除例外明细或需要虚拟资产明细，请改用 v2 接口 `POST /v2/datasets/booking_billing_dcp_details`。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: 组合业务过滤条件。省略某个过滤字段时，不按该字段筛选。
+                  properties:
+                    biz_date:
+                      type: object
+                      description: |-
+                        按账务日期区间筛选，`gte`、`lte` 均包含边界，可只传其中一侧。日期推荐用 `YYYY-MM-DD`，也接受 `YYYYMMDD`，例如 `{"gte": "2026-07-01", "lte": "2026-07-31"}`。
+                      properties:
+                        gte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的下限，匹配值包含该值。
+                        lte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的上限，匹配值包含该值。
+                    aaid:
+                      type: string
+                      description: |-
+                        用于按「客户」筛选结果。
+
+                        此处传客户证券账户的内部数字编号 `aaid`，不是证券账号（返回字段 `origin_id`，如 `H00000000`），也不是客户编号 `member_id`；一个客户可有多个 `aaid`。只有证券账号或客户编号时，可先不传本参数，按日期等条件查询后用返回的 `origin_id`（证券账号）或 `member_id` 筛选。
+                    broker_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_accounts_for_select` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: LB851987964599174
+                    broker_team_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人组」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_teams_ref` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_teams_ref
+                      example: DT0001
+                    market:
+                      type: string
+                      description: 用于按「市场」筛选结果。
+                      enum:
+                        - US
+                        - HK
+                        - UK
+                        - SH
+                        - SZ
+                        - SG
+                        - KR
+                        - JP
+                        - AU
+                        - DE
+                        - CA
+                        - TH
+                        - ID
+                        - MY
+                        - TR
+                        - NA
+                        - OSL
+                        - HAS
+                        - EU
+                        - UT
+                        - GTMMF
+                      x-enum-details:
+                        - value: US
+                          label: 美国市场
+                        - value: HK
+                          label: 香港市场
+                        - value: UK
+                          label: 英国市场
+                        - value: SH
+                          label: 上海市场
+                        - value: SZ
+                          label: 深圳市场
+                        - value: SG
+                          label: 新加坡市场
+                        - value: KR
+                          label: 韩国市场
+                        - value: JP
+                          label: 日本市场
+                        - value: AU
+                          label: 澳大利亚市场
+                        - value: DE
+                          label: 德国市场
+                        - value: CA
+                          label: 加拿大市场
+                        - value: TH
+                          label: 泰国市场
+                        - value: ID
+                          label: 印尼市场
+                        - value: MY
+                          label: 马来西亚市场
+                        - value: TR
+                          label: 土耳其市场
+                        - value: NA
+                          label: 未知市场
+                        - value: OSL
+                          label: OSL
+                        - value: HAS
+                          label: HAS
+                        - value: EU
+                          label: 欧洲市场
+                        - value: UT
+                          label: UT
+                        - value: GTMMF
+                          label: GTMMF
+                      example: US
+                    currency:
+                      type: string
+                      description: |-
+                        用于按「币种」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/tenant_currencies_by_channel` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies_by_channel
+                      example: USD
+                    biz_type:
+                      type: string
+                      description: 用于按「业务类型」筛选结果。
+                      enum:
+                        - '-1'
+                        - '1'
+                        - '2'
+                        - '3'
+                        - '4'
+                        - '5'
+                        - '6'
+                        - '7'
+                        - '8'
+                        - '-2'
+                        - '14'
+                      x-enum-details:
+                        - value: '-1'
+                          label: 基金交易
+                        - value: '1'
+                          label: 股票交易
+                        - value: '2'
+                          label: 融资利息
+                        - value: '3'
+                          label: 存款利息
+                        - value: '4'
+                          label: 出金交易
+                        - value: '5'
+                          label: 期权交易
+                        - value: '6'
+                          label: 转仓手续费
+                        - value: '7'
+                          label: 证券组合费
+                        - value: '8'
+                          label: 融券
+                        - value: '-2'
+                          label: IPO
+                        - value: '14'
+                          label: 场外交易
+                      example: '1'
+                page:
+                  type: integer
+                  description: 要查询的页码，从 `1` 开始。
+                page_size:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                  description: 每页返回的记录数量，最大 `200`。
+            example:
+              filters: {biz_date: {gte: "2026-11-01", lte: "2026-11-30"}}
+              page: 1
+              page_size: 20
+      responses:
+        '200':
+          description: 成功时分页返回「佣金分成明细查询」记录，以及页码、每页数量等分页信息；本数据集不统计总数，`total` 恒为 0。
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      0 表示成功；非 0 为业务错误码，此时 `data` 通常为空。
+
+                      HTTP status 使用标准语义：成功时通常为 `200`，异常时可能为 `400`、`401`、`403`、`408` 等，需结合业务 `code`
+                      判断具体结果。
+
+                      - `401`：未登录。
+                      - `403`：当前账号未获得该功能授权，需通过 User Permission 授权。
+                    x-enum-details:
+                      - value: 0
+                        label: 成功
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                      - list
+                      - total
+                    properties:
+                      list:
+                        type: array
+                        description: '**返回值：** 符合查询条件的记录列表。'
+                        items:
+                          type: object
+                          properties:
+                            biz_date:
+                              type: string
+                              description: |-
+                                **返回值：** 账务日期，格式为 `YYYYMMDD`。
+                            member_id:
+                              type: string
+                              description: '**返回值：** 客户编号。'
+                            real_name:
+                              type: string
+                              description: '**返回值：** 客户姓名。'
+                            origin_id:
+                              type: string
+                              description: '**返回值：** 证券账号。'
+                            broker_code:
+                              type: string
+                              description: '**返回值：** 经纪人。'
+                            broker_team_code:
+                              type: string
+                              description: '**返回值：** 经纪人组。'
+                            market:
+                              type: string
+                              description: '**返回值：** 市场。'
+                            biz_type:
+                              type: string
+                              description: '**返回值：** 业务类型。'
+                            biz_type_val:
+                              type: string
+                              description: 字段 biz_type 的原始值：biz_type 返回的是经字典/关联表映射解析后的可读展示值，本字段返回映射前的原始编码/ID。
+                            trade_amount:
+                              type: string
+                              description: '**返回值：** 交易金额。'
+                            currency:
+                              type: string
+                              description: '**返回值：** 币种。'
+                            dcp_name:
+                              type: string
+                              description: '**返回值：** 分佣套餐。'
+                            broker_commission_amount:
+                              type: string
+                              description: '**返回值：** 经纪人佣金。'
+                            org_commission_amount:
+                              type: string
+                              description: '**返回值：** 券商佣金。'
+                            fee_amount:
+                              type: string
+                              description: '**返回值：** 佣金总额。'
+                      total:
+                        type: integer
+                        description: |-
+                          **返回值：** 本数据集不统计总数，恒为 `0`，不代表没有数据，请以 `list` 为准。需要更多记录时递增 `page` 继续查询，直到返回条数少于 `page_size`。
+              example:
+                code: 0
+                message: success
+                data:
+                  list:
+                    - biz_date: '20260713'
+                      member_id: '1000000000000000000'
+                      real_name: 示例用户
+                      origin_id: H00000000
+                      broker_code: LB851987964599174
+                      broker_team_code: DT0001
+                      market: US
+                      biz_type: 股票交易
+                      biz_type_val: '1'
+                      trade_amount: '1.00'
+                      currency: USD
+                      dcp_name: 北包包
+                      broker_commission_amount: '0.03'
+                      org_commission_amount: '0.07'
+                      fee_amount: '0.10'
+                  total: 0
+        '400':
+          description: 请求无效。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: 未登录或登录状态已失效。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: 当前账号未获得该功能授权。请在 User Permission 中为该账号开通相应权限。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: 请求处理超时。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-download:
+        method: POST
+        path: /v1/datasets/booking_billing_dcp_details/download
+        operationId: booking_billing_dcp_details_download
+  /v1/datasets/booking_billing_dcp_details/download:
+    post:
+      operationId: booking_billing_dcp_details_download
+      summary: 佣金分成明细查询导出
+      tags:
+        - 经纪人管理 (Broker Management)
+      x-permission-key:
+        - b2b_billing.dcp_binding
+      x-lbonly: false
+      description: |-
+        将「佣金分成明细」数据导出为文件。`filters` 决定导出范围，`down_fields` 可限制导出字段。
+
+        ### 导出模式
+
+        - `mode: 0`：同步导出，成功后直接返回下载地址。
+        - `mode: 1`：异步导出，先返回 `file_download_id`；随后调用 `GET /v1/datasets/download/{id}` 获取下载地址。
+
+        ### 版本说明
+
+        - 本接口为 v1，导出 `fee_amount`（佣金总额），且包含冲销、修正新增、截止后等例外明细。
+        - 如需按分佣基准（`divide_base_amount`）口径导出、排除例外明细或需要虚拟资产明细，请改用 v2 导出接口 `POST /v2/datasets/booking_billing_dcp_details/download`。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: 字段同 booking_billing_dcp_details.yaml（query 能力）里的 filters
+                  properties:
+                    biz_date:
+                      type: object
+                      description: |-
+                        按账务日期区间筛选，`gte`、`lte` 均包含边界，可只传其中一侧。日期推荐用 `YYYY-MM-DD`，也接受 `YYYYMMDD`，例如 `{"gte": "2026-07-01", "lte": "2026-07-31"}`。
+                      properties:
+                        gte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的下限，匹配值包含该值。
+                        lte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的上限，匹配值包含该值。
+                    aaid:
+                      type: string
+                      description: |-
+                        用于按「客户」筛选结果。
+
+                        此处传客户证券账户的内部数字编号 `aaid`，不是证券账号（返回字段 `origin_id`，如 `H00000000`），也不是客户编号 `member_id`；一个客户可有多个 `aaid`。只有证券账号或客户编号时，可先不传本参数，按日期等条件查询后用返回的 `origin_id`（证券账号）或 `member_id` 筛选。
+                    broker_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_accounts_for_select` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: LB851987964599174
+                    broker_team_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人组」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_teams_ref` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_teams_ref
+                      example: DT0001
+                    market:
+                      type: string
+                      description: 用于按「市场」筛选结果。
+                      enum:
+                        - US
+                        - HK
+                        - UK
+                        - SH
+                        - SZ
+                        - SG
+                        - KR
+                        - JP
+                        - AU
+                        - DE
+                        - CA
+                        - TH
+                        - ID
+                        - MY
+                        - TR
+                        - NA
+                        - OSL
+                        - HAS
+                        - EU
+                        - UT
+                        - GTMMF
+                      x-enum-details:
+                        - value: US
+                          label: 美国市场
+                        - value: HK
+                          label: 香港市场
+                        - value: UK
+                          label: 英国市场
+                        - value: SH
+                          label: 上海市场
+                        - value: SZ
+                          label: 深圳市场
+                        - value: SG
+                          label: 新加坡市场
+                        - value: KR
+                          label: 韩国市场
+                        - value: JP
+                          label: 日本市场
+                        - value: AU
+                          label: 澳大利亚市场
+                        - value: DE
+                          label: 德国市场
+                        - value: CA
+                          label: 加拿大市场
+                        - value: TH
+                          label: 泰国市场
+                        - value: ID
+                          label: 印尼市场
+                        - value: MY
+                          label: 马来西亚市场
+                        - value: TR
+                          label: 土耳其市场
+                        - value: NA
+                          label: 未知市场
+                        - value: OSL
+                          label: OSL
+                        - value: HAS
+                          label: HAS
+                        - value: EU
+                          label: 欧洲市场
+                        - value: UT
+                          label: UT
+                        - value: GTMMF
+                          label: GTMMF
+                      example: US
+                    currency:
+                      type: string
+                      description: |-
+                        用于按「币种」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/tenant_currencies_by_channel` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies_by_channel
+                      example: USD
+                    biz_type:
+                      type: string
+                      description: 用于按「业务类型」筛选结果。
+                      enum:
+                        - '-1'
+                        - '1'
+                        - '2'
+                        - '3'
+                        - '4'
+                        - '5'
+                        - '6'
+                        - '7'
+                        - '8'
+                        - '-2'
+                        - '14'
+                      x-enum-details:
+                        - value: '-1'
+                          label: 基金交易
+                        - value: '1'
+                          label: 股票交易
+                        - value: '2'
+                          label: 融资利息
+                        - value: '3'
+                          label: 存款利息
+                        - value: '4'
+                          label: 出金交易
+                        - value: '5'
+                          label: 期权交易
+                        - value: '6'
+                          label: 转仓手续费
+                        - value: '7'
+                          label: 证券组合费
+                        - value: '8'
+                          label: 融券
+                        - value: '-2'
+                          label: IPO
+                        - value: '14'
+                          label: 场外交易
+                      example: '1'
+                mode:
+                  type: integer
+                  default: 0
+                  description: 不传时默认 0（同步）
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: 同步
+                    - value: 1
+                      label: 异步
+                  example: 0
+                ext:
+                  type: string
+                  description: 下载文件格式。不传时默认为 `csv`。
+                  enum:
+                    - csv
+                    - xlsx
+                  x-enum-details:
+                    - value: csv
+                      label: CSV
+                    - value: xlsx
+                      label: Excel
+                  example: csv
+                file_name:
+                  type: string
+                  description: 导出文件名称。不传时由服务端生成。
+                remark:
+                  type: string
+                  description: 与本次操作一并保存的备注。
+                down_fields:
+                  type: array
+                  description: 不传时导出全部字段；取值范围见 items.enum（同查询接口 data.list.items 的字段列表）
+                  items:
+                    type: string
+                    enum:
+                      - biz_date
+                      - member_id
+                      - real_name
+                      - origin_id
+                      - broker_code
+                      - broker_team_code
+                      - market
+                      - biz_type
+                      - biz_type_val
+                      - trade_amount
+                      - currency
+                      - dcp_name
+                      - broker_commission_amount
+                      - org_commission_amount
+                      - fee_amount
+                    example: biz_date
+                ticket_content:
+                  type: string
+                  description: 模板配置了下载审核工单时，供审批人查看
+                ticket_preview_url:
+                  type: string
+                  description: 导出审批详情地址；仅在导出需要审批时使用。
+                hide:
+                  type: integer
+                  description: 是否在下载记录列表中隐藏本次导出记录。
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: 不隐藏
+                    - value: 1
+                      label: 隐藏
+                  example: 0
+            example:
+              filters: {biz_date: {gte: "2026-11-01", lte: "2026-11-30"}}
+              mode: 0
+              ext: csv
+              file_name: ''
+              remark: ''
+              down_fields: []
+              ticket_content: ''
+              ticket_preview_url: ''
+              hide: 0
+      responses:
+        '200':
+          description: 成功时返回「佣金分成明细查询导出」任务信息。同步导出直接提供下载地址；异步导出提供用于后续查询的 `file_download_id`。
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      0 表示成功；非 0 为业务错误码，此时 `data` 通常为空。
+
+                      HTTP status 使用标准语义：成功时通常为 `200`，异常时可能为 `400`、`401`、`403`、`408` 等，需结合业务 `code`
+                      判断具体结果。
+
+                      - `401`：未登录。
+                      - `403`：当前账号未获得该功能授权，需通过 User Permission 授权。
+                    x-enum-details:
+                      - value: 0
+                        label: 成功
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                        description: '同步模式（`mode: 0`）下返回，异步模式下为空'
+                      file_download_id:
+                        type: string
+                        description: '异步模式（`mode: 1`）下返回，即 `GET /v1/datasets/download/{id}` 路径中的 id，用于获取最终下载地址。'
+                      ticket_id:
+                        type: string
+                        description: '**返回值：** 审批工单 ID。仅在本次操作触发审批流程时返回。'
+              example:
+                code: 0
+                message: success
+                data:
+                  url: https://b-api.longbridge.xyz/download/export_result.csv
+                  file_download_id: ''
+                  ticket_id: ''
+        '400':
+          description: 请求无效。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: 未登录或登录状态已失效。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: 当前账号未获得该功能授权。请在 User Permission 中为该账号开通相应权限。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: 请求处理超时。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-parent:
+        method: POST
+        path: /v1/datasets/booking_billing_dcp_details
+        operationId: booking_billing_dcp_details
+  /v2/datasets/booking_billing_dcp_details:
+    post:
+      operationId: booking_billing_dcp_details_v2
+      summary: 佣金分成明细查询 V2
+      tags:
+        - 经纪人管理 (Broker Management)
+      x-permission-key:
+        - b2b_billing.dcp_binding
+      x-lbonly: false
+      description: |-
+        按账务日期查询经纪人（AE）名下客户的逐笔佣金分成明细，用于核对每笔交易的分佣基准、经纪人佣金与券商佣金。
+
+        ### 请求参数
+
+        - 通过 `filters` 组合业务筛选条件（可选字段见下方 filters 字段说明），并使用 `page`、`page_size`、`orderBy` 控制分页与排序。
+
+        ### 业务说明
+
+        - 覆盖股票（`biz_type` 为 `1`）、期权（`5`）、场外交易（`14`）、基金（`-1`）、IPO（`-2`）及虚拟资产（`9`）明细，其它业务类型不会出现在本数据集。
+        - 虚拟资产行的交易金额、各项金额及币种均为折算到分成币种后的值。
+        - IPO 行的 `trade_amount` 为中签金额，不是成交金额。
+        - 券商佣金 `org_commission_amount` = 分佣基准 `divide_base_amount` - 经纪人佣金 `broker_commission_amount`。
+
+        ### 使用提示
+
+        - 金额按币种分行返回，不同币种的金额不能直接相加。
+        - 建议始终传入 `biz_date` 区间；不传时会扫描全部历史明细，响应较慢。
+
+        ### 返回结果
+
+        成功时返回匹配的记录列表及分页信息。返回列含义见响应定义。
+
+        ### 版本说明
+
+        - 本接口为 v2 版本；v1 接口 `POST /v1/datasets/booking_billing_dcp_details` 保持不变，仍按原口径返回。
+        - 与 v1 的差异：返回列 `fee_amount`（佣金总额）改为 `divide_base_amount`（分佣基准）。
+        - 不返回例外明细（冲销、修正新增、截止后）；例外明细请通过 `POST /v2/datasets/booking_billing_dcp_exception_reports` 查询。佣金日报/月报/年报同样不含例外明细，与同期明细 v2 合计一致。
+        - 新增虚拟资产明细（`biz_type` 为 `9`）。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: 组合业务过滤条件。省略某个过滤字段时，不按该字段筛选。
+                  properties:
+                    biz_date:
+                      type: object
+                      description: |-
+                        按账务日期区间筛选，`gte`、`lte` 均包含边界，可只传其中一侧。日期推荐用 `YYYY-MM-DD`，也接受 `YYYYMMDD`，例如 `{"gte": "2026-07-01", "lte": "2026-07-31"}`。
+                      properties:
+                        gte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的下限，匹配值包含该值。
+                        lte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的上限，匹配值包含该值。
+                    aaid:
+                      type: string
+                      description: |-
+                        用于按「客户」筛选结果。
+
+                        此处传客户证券账户的内部数字编号 `aaid`，不是证券账号（返回字段 `origin_id`，如 `H00000000`），也不是客户编号 `member_id`；一个客户可有多个 `aaid`。只有证券账号或客户编号时，可先不传本参数，按日期等条件查询后用返回的 `origin_id`（证券账号）或 `member_id` 筛选。
+                    broker_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_accounts_for_select` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: LB851987964599174
+                    broker_team_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人组」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_teams_ref` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_teams_ref
+                      example: DT0001
+                    market:
+                      type: string
+                      description: 用于按「市场」筛选结果。
+                      enum:
+                        - US
+                        - HK
+                        - UK
+                        - SH
+                        - SZ
+                        - SG
+                        - KR
+                        - JP
+                        - AU
+                        - DE
+                        - CA
+                        - TH
+                        - ID
+                        - MY
+                        - TR
+                        - NA
+                        - OSL
+                        - HAS
+                        - EU
+                        - UT
+                        - GTMMF
+                      x-enum-details:
+                        - value: US
+                          label: 美国市场
+                        - value: HK
+                          label: 香港市场
+                        - value: UK
+                          label: 英国市场
+                        - value: SH
+                          label: 上海市场
+                        - value: SZ
+                          label: 深圳市场
+                        - value: SG
+                          label: 新加坡市场
+                        - value: KR
+                          label: 韩国市场
+                        - value: JP
+                          label: 日本市场
+                        - value: AU
+                          label: 澳大利亚市场
+                        - value: DE
+                          label: 德国市场
+                        - value: CA
+                          label: 加拿大市场
+                        - value: TH
+                          label: 泰国市场
+                        - value: ID
+                          label: 印尼市场
+                        - value: MY
+                          label: 马来西亚市场
+                        - value: TR
+                          label: 土耳其市场
+                        - value: NA
+                          label: 未知市场
+                        - value: OSL
+                          label: OSL
+                        - value: HAS
+                          label: HAS
+                        - value: EU
+                          label: 欧洲市场
+                        - value: UT
+                          label: UT
+                        - value: GTMMF
+                          label: GTMMF
+                      example: US
+                    currency:
+                      type: string
+                      description: |-
+                        用于按「币种」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/tenant_currencies_by_channel` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies_by_channel
+                      example: USD
+                    biz_type:
+                      type: string
+                      description: 用于按「业务类型」筛选结果。
+                      enum:
+                        - '-1'
+                        - '1'
+                        - '2'
+                        - '3'
+                        - '4'
+                        - '5'
+                        - '6'
+                        - '7'
+                        - '8'
+                        - '-2'
+                        - '14'
+                        - '9'
+                      x-enum-details:
+                        - value: '-1'
+                          label: 基金交易
+                        - value: '1'
+                          label: 股票交易
+                        - value: '2'
+                          label: 融资利息
+                        - value: '3'
+                          label: 存款利息
+                        - value: '4'
+                          label: 出金交易
+                        - value: '5'
+                          label: 期权交易
+                        - value: '6'
+                          label: 转仓手续费
+                        - value: '7'
+                          label: 证券组合费
+                        - value: '8'
+                          label: 融券
+                        - value: '-2'
+                          label: IPO
+                        - value: '14'
+                          label: 场外交易
+                        - value: '9'
+                          label: 虚拟资产
+                      example: '1'
+                page:
+                  type: integer
+                  description: 要查询的页码，从 `1` 开始。
+                page_size:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+                  description: 每页返回的记录数量，最大 `200`。
+            example:
+              filters: {biz_date: {gte: "2026-11-01", lte: "2026-11-30"}}
+              page: 1
+              page_size: 20
+      responses:
+        '200':
+          description: 成功时分页返回「佣金分成明细查询」记录，以及页码、每页数量等分页信息；本数据集不统计总数，`total` 恒为 0。
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      0 表示成功；非 0 为业务错误码，此时 `data` 通常为空。
+
+                      HTTP status 使用标准语义：成功时通常为 `200`，异常时可能为 `400`、`401`、`403`、`408` 等，需结合业务 `code`
+                      判断具体结果。
+
+                      - `401`：未登录。
+                      - `403`：当前账号未获得该功能授权，需通过 User Permission 授权。
+                    x-enum-details:
+                      - value: 0
+                        label: 成功
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                      - list
+                      - total
+                    properties:
+                      list:
+                        type: array
+                        description: '**返回值：** 符合查询条件的记录列表。'
+                        items:
+                          type: object
+                          properties:
+                            biz_date:
+                              type: string
+                              description: |-
+                                **返回值：** 账务日期，格式为 `YYYYMMDD`。
+                            member_id:
+                              type: string
+                              description: '**返回值：** 客户编号。'
+                            real_name:
+                              type: string
+                              description: '**返回值：** 客户姓名。'
+                            origin_id:
+                              type: string
+                              description: '**返回值：** 证券账号。'
+                            broker_code:
+                              type: string
+                              description: '**返回值：** 经纪人。'
+                            broker_team_code:
+                              type: string
+                              description: '**返回值：** 经纪人组。'
+                            market:
+                              type: string
+                              description: '**返回值：** 市场。'
+                            biz_type:
+                              type: string
+                              description: '**返回值：** 业务类型。'
+                            biz_type_val:
+                              type: string
+                              description: 字段 biz_type 的原始值：biz_type 返回的是经字典/关联表映射解析后的可读展示值，本字段返回映射前的原始编码/ID。
+                            trade_amount:
+                              type: string
+                              description: '**返回值：** 交易金额。'
+                            currency:
+                              type: string
+                              description: '**返回值：** 币种。'
+                            dcp_name:
+                              type: string
+                              description: '**返回值：** 分佣套餐。'
+                            broker_commission_amount:
+                              type: string
+                              description: '**返回值：** 经纪人佣金。'
+                            org_commission_amount:
+                              type: string
+                              description: '**返回值：** 券商佣金。'
+                            divide_base_amount:
+                              type: string
+                              description: '**返回值：** 分佣基准，即计算经纪人分成所依据的佣金基数。'
+                      total:
+                        type: integer
+                        description: |-
+                          **返回值：** 本数据集不统计总数，恒为 `0`，不代表没有数据，请以 `list` 为准。需要更多记录时递增 `page` 继续查询，直到返回条数少于 `page_size`。
+              example:
+                code: 0
+                message: success
+                data:
+                  list:
+                    - biz_date: '20261113'
+                      member_id: '1000000000000000000'
+                      real_name: 示例用户
+                      origin_id: H00000000
+                      broker_code: pssss111
+                      broker_team_code: t001
+                      market: US
+                      biz_type: 期权交易
+                      biz_type_val: '5'
+                      trade_amount: '500.00'
+                      currency: USD
+                      dcp_name: 经纪人分佣套餐20250511173418
+                      broker_commission_amount: '2.84'
+                      org_commission_amount: '0.00'
+                      divide_base_amount: '2.84'
+                  total: 0
+        '400':
+          description: 请求无效。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: 未登录或登录状态已失效。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: 当前账号未获得该功能授权。请在 User Permission 中为该账号开通相应权限。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: 请求处理超时。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-download:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_details/download
+        operationId: booking_billing_dcp_details_download_v2
+  /v2/datasets/booking_billing_dcp_details/download:
+    post:
+      operationId: booking_billing_dcp_details_download_v2
+      summary: 佣金分成明细查询导出 V2
+      tags:
+        - 经纪人管理 (Broker Management)
+      x-permission-key:
+        - b2b_billing.dcp_binding
+      x-lbonly: false
+      description: |-
+        将「佣金分成明细」数据导出为文件。`filters` 决定导出范围，`down_fields` 可限制导出字段。
+
+        ### 导出模式
+
+        - `mode: 0`：同步导出，成功后直接返回下载地址。
+        - `mode: 1`：异步导出，先返回 `file_download_id`；随后调用 `GET /v1/datasets/download/{id}` 获取下载地址。
+
+        ### 版本说明
+
+        - 本接口为 v2 版本；v1 导出接口 `POST /v1/datasets/booking_billing_dcp_details/download` 保持不变，仍按原口径返回。
+        - 与 v1 的差异：导出列 `fee_amount`（佣金总额）改为 `divide_base_amount`（分佣基准）。
+        - 不返回例外明细（冲销、修正新增、截止后）；例外明细请通过 `POST /v2/datasets/booking_billing_dcp_exception_reports` 查询。佣金日报/月报/年报同样不含例外明细，与同期明细 v2 合计一致。
+        - 新增虚拟资产明细（`biz_type` 为 `9`）。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  description: 字段同 booking_billing_dcp_details_v2.yaml（query 能力）里的 filters
+                  properties:
+                    biz_date:
+                      type: object
+                      description: |-
+                        按账务日期区间筛选，`gte`、`lte` 均包含边界，可只传其中一侧。日期推荐用 `YYYY-MM-DD`，也接受 `YYYYMMDD`，例如 `{"gte": "2026-07-01", "lte": "2026-07-31"}`。
+                      properties:
+                        gte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的下限，匹配值包含该值。
+                        lte:
+                          type: string
+                          pattern: '^\d{4}-?\d{2}-?\d{2}$'
+                          description: 筛选范围的上限，匹配值包含该值。
+                    aaid:
+                      type: string
+                      description: |-
+                        用于按「客户」筛选结果。
+
+                        此处传客户证券账户的内部数字编号 `aaid`，不是证券账号（返回字段 `origin_id`，如 `H00000000`），也不是客户编号 `member_id`；一个客户可有多个 `aaid`。只有证券账号或客户编号时，可先不传本参数，按日期等条件查询后用返回的 `origin_id`（证券账号）或 `member_id` 筛选。
+                    broker_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_accounts_for_select` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_accounts_for_select
+                      example: LB851987964599174
+                    broker_team_code:
+                      type: string
+                      description: |-
+                        用于按「经纪人组」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/broker_teams_ref` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/broker_teams_ref
+                      example: DT0001
+                    market:
+                      type: string
+                      description: 用于按「市场」筛选结果。
+                      enum:
+                        - US
+                        - HK
+                        - UK
+                        - SH
+                        - SZ
+                        - SG
+                        - KR
+                        - JP
+                        - AU
+                        - DE
+                        - CA
+                        - TH
+                        - ID
+                        - MY
+                        - TR
+                        - NA
+                        - OSL
+                        - HAS
+                        - EU
+                        - UT
+                        - GTMMF
+                      x-enum-details:
+                        - value: US
+                          label: 美国市场
+                        - value: HK
+                          label: 香港市场
+                        - value: UK
+                          label: 英国市场
+                        - value: SH
+                          label: 上海市场
+                        - value: SZ
+                          label: 深圳市场
+                        - value: SG
+                          label: 新加坡市场
+                        - value: KR
+                          label: 韩国市场
+                        - value: JP
+                          label: 日本市场
+                        - value: AU
+                          label: 澳大利亚市场
+                        - value: DE
+                          label: 德国市场
+                        - value: CA
+                          label: 加拿大市场
+                        - value: TH
+                          label: 泰国市场
+                        - value: ID
+                          label: 印尼市场
+                        - value: MY
+                          label: 马来西亚市场
+                        - value: TR
+                          label: 土耳其市场
+                        - value: NA
+                          label: 未知市场
+                        - value: OSL
+                          label: OSL
+                        - value: HAS
+                          label: HAS
+                        - value: EU
+                          label: 欧洲市场
+                        - value: UT
+                          label: UT
+                        - value: GTMMF
+                          label: GTMMF
+                      example: US
+                    currency:
+                      type: string
+                      description: |-
+                        用于按「币种」筛选结果。
+
+                        候选值会动态变化。请调用 `GET /v1/datasets/refs/tenant_currencies_by_channel` 获取当前可用的数据字典，并使用返回项的 `key` 作为本参数值。
+                      x-value-source:
+                        endpoint: GET /v1/datasets/refs/tenant_currencies_by_channel
+                      example: USD
+                    biz_type:
+                      type: string
+                      description: 用于按「业务类型」筛选结果。
+                      enum:
+                        - '-1'
+                        - '1'
+                        - '2'
+                        - '3'
+                        - '4'
+                        - '5'
+                        - '6'
+                        - '7'
+                        - '8'
+                        - '-2'
+                        - '14'
+                        - '9'
+                      x-enum-details:
+                        - value: '-1'
+                          label: 基金交易
+                        - value: '1'
+                          label: 股票交易
+                        - value: '2'
+                          label: 融资利息
+                        - value: '3'
+                          label: 存款利息
+                        - value: '4'
+                          label: 出金交易
+                        - value: '5'
+                          label: 期权交易
+                        - value: '6'
+                          label: 转仓手续费
+                        - value: '7'
+                          label: 证券组合费
+                        - value: '8'
+                          label: 融券
+                        - value: '-2'
+                          label: IPO
+                        - value: '14'
+                          label: 场外交易
+                        - value: '9'
+                          label: 虚拟资产
+                      example: '1'
+                mode:
+                  type: integer
+                  default: 0
+                  description: 不传时默认 0（同步）
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: 同步
+                    - value: 1
+                      label: 异步
+                  example: 0
+                ext:
+                  type: string
+                  description: 下载文件格式。不传时默认为 `csv`。
+                  enum:
+                    - csv
+                    - xlsx
+                  x-enum-details:
+                    - value: csv
+                      label: CSV
+                    - value: xlsx
+                      label: Excel
+                  example: csv
+                file_name:
+                  type: string
+                  description: 导出文件名称。不传时由服务端生成。
+                remark:
+                  type: string
+                  description: 与本次操作一并保存的备注。
+                down_fields:
+                  type: array
+                  description: 不传时导出全部字段；取值范围见 items.enum（同查询接口 data.list.items 的字段列表）
+                  items:
+                    type: string
+                    enum:
+                      - biz_date
+                      - member_id
+                      - real_name
+                      - origin_id
+                      - broker_code
+                      - broker_team_code
+                      - market
+                      - biz_type
+                      - biz_type_val
+                      - trade_amount
+                      - currency
+                      - dcp_name
+                      - broker_commission_amount
+                      - org_commission_amount
+                      - divide_base_amount
+                    example: biz_date
+                ticket_content:
+                  type: string
+                  description: 模板配置了下载审核工单时，供审批人查看
+                ticket_preview_url:
+                  type: string
+                  description: 导出审批详情地址；仅在导出需要审批时使用。
+                hide:
+                  type: integer
+                  description: 是否在下载记录列表中隐藏本次导出记录。
+                  enum:
+                    - 0
+                    - 1
+                  x-enum-details:
+                    - value: 0
+                      label: 不隐藏
+                    - value: 1
+                      label: 隐藏
+                  example: 0
+            example:
+              filters: {biz_date: {gte: "2026-11-01", lte: "2026-11-30"}}
+              mode: 0
+              ext: csv
+              file_name: ''
+              remark: ''
+              down_fields: []
+              ticket_content: ''
+              ticket_preview_url: ''
+              hide: 0
+      responses:
+        '200':
+          description: 成功时返回「佣金分成明细查询导出」任务信息。同步导出直接提供下载地址；异步导出提供用于后续查询的 `file_download_id`。
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - code
+                  - message
+                  - data
+                properties:
+                  code:
+                    type: integer
+                    description: |-
+                      0 表示成功；非 0 为业务错误码，此时 `data` 通常为空。
+
+                      HTTP status 使用标准语义：成功时通常为 `200`，异常时可能为 `400`、`401`、`403`、`408` 等，需结合业务 `code`
+                      判断具体结果。
+
+                      - `401`：未登录。
+                      - `403`：当前账号未获得该功能授权，需通过 User Permission 授权。
+                    x-enum-details:
+                      - value: 0
+                        label: 成功
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                        description: '同步模式（`mode: 0`）下返回，异步模式下为空'
+                      file_download_id:
+                        type: string
+                        description: '异步模式（`mode: 1`）下返回，即 `GET /v1/datasets/download/{id}` 路径中的 id，用于获取最终下载地址。'
+                      ticket_id:
+                        type: string
+                        description: '**返回值：** 审批工单 ID。仅在本次操作触发审批流程时返回。'
+              example:
+                code: 0
+                message: success
+                data:
+                  url: https://b-api.longbridge.xyz/download/export_result.csv
+                  file_download_id: ''
+                  ticket_id: ''
+        '400':
+          description: 请求无效。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '401':
+          description: 未登录或登录状态已失效。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '403':
+          description: 当前账号未获得该功能授权。请在 User Permission 中为该账号开通相应权限。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+        '408':
+          description: 请求处理超时。具体原因请查看响应体中的业务错误码 `code` 和错误信息 `message`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrokerGatewayErrorEnvelope'
+      x-dataset-parent:
+        method: POST
+        path: /v2/datasets/booking_billing_dcp_details
+        operationId: booking_billing_dcp_details_v2
+components:
+  schemas:
+    BrokerGatewayErrorEnvelope:
+      type: object
+      description: Broker API Gateway 返回的错误响应结构。`code` 为业务错误码，`message` 为错误信息，`data` 通常为空。
+      x-description-hk: Broker API Gateway 返回的錯誤響應結構。`code` 為業務錯誤碼，`message` 為錯誤信息，`data` 通常為空。
+      x-description-en: Error response returned by Broker API Gateway. `code` is the business error code, `message` contains the error details, and `data` is usually empty.
+      required:
+        - code
+        - message
+        - data
+      properties:
+        code:
+          type: integer
+          description: '`0` 表示成功;非 0 为业务错误码(此时 `data` 通常为空)。下方为常见错误码,具体接口可能只返回其中一部分;需结合 HTTP status 判断。'
+          enum:
+            - 0
+            - 401010
+            - 403000
+            - 3001001
+            - 3001004
+            - 3001006
+            - 408
+            - 404000
+          x-enum-details:
+            - value: 0
+              label: 成功
+            - value: 401010
+              label: token 无效或已过期
+            - value: 403000
+              label: 无权限(具体权限码见 message)
+            - value: 3001001
+              label: 服务繁忙，请稍后重试
+            - value: 3001004
+              label: 过滤条件格式无法识别
+            - value: 3001006
+              label: 缺少必填参数(message 含字段名)
+            - value: 408
+              label: 请求超时
+            - value: 404000
+              label: 路由不存在
+        message:
+          type: string
+        data: {}
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
