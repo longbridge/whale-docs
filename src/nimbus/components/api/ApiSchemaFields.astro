@@ -20,19 +20,36 @@ const properties = Object.entries(schema.properties ?? {}) as [string, any][];
 const required = new Set<string>(schema.required ?? []);
 const requiredLabel = locale === "en" ? "required" : locale === "zh-CN" ? "必填" : "必填";
 const childLabel = locale === "en" ? "Child attributes" : locale === "zh-CN" ? "子属性" : "子屬性";
+const mapChildLabel = locale === "en" ? "Child attributes of each value" : locale === "zh-CN" ? "每个值的子属性" : "每個值的子屬性";
+const hasProperties = (value: any) => Boolean(value?.properties && Object.keys(value.properties).length);
+// A map is an object without fixed properties whose values are described by additionalProperties.
+const mapValueOf = (value: any) =>
+  !hasProperties(value) && value?.additionalProperties && typeof value.additionalProperties === "object"
+    ? value.additionalProperties
+    : undefined;
 const enumLabel = locale === "en" ? "Values" : locale === "zh-CN" ? "可选值" : "可選值";
 ---
 
 <div class="api-schema-fields" data-slot="api-schema-fields">
   {properties.map(([name, unresolved]) => {
     const field = resolveSchema(document, unresolved) ?? unresolved;
-    const childSchema = field?.type === "array"
+    const itemSchema = field?.type === "array"
       ? resolveSchema(document, field.items) ?? field.items
       : field;
-    const childRefs = schemaRefs(field?.type === "array" ? unresolved?.items ?? field.items : unresolved);
+    const rawMapValue = mapValueOf(itemSchema);
+    const mapValue = rawMapValue ? resolveSchema(document, rawMapValue) ?? rawMapValue : undefined;
+    const mapItems = mapValue?.type === "array" ? resolveSchema(document, mapValue.items) ?? mapValue.items : undefined;
+    const childSchema = mapItems ?? mapValue ?? itemSchema;
+    const childRefs = [
+      ...schemaRefs(field?.type === "array" ? unresolved?.items ?? field.items : unresolved),
+      ...schemaRefs(rawMapValue),
+      ...schemaRefs(mapValue?.type === "array" ? mapValue.items : undefined),
+    ];
     const isCycle = childRefs.some((ref) => ancestorRefs.includes(ref));
-    const hasChildren = !isCycle && Boolean(childSchema?.properties && Object.keys(childSchema.properties).length);
-    const type = field?.type === "array" ? `array<${childSchema?.type ?? "object"}>` : field?.type ?? "object";
+    const hasChildren = !isCycle && hasProperties(childSchema);
+    const mapValueType = mapValue?.type === "array" ? `array<${mapItems?.type ?? "object"}>` : mapValue?.type ?? "object";
+    const itemType = mapValue ? `map<string, ${mapValueType}>` : itemSchema?.type ?? "object";
+    const type = field?.type === "array" ? `array<${itemType}>` : mapValue ? itemType : field?.type ?? "object";
     return (
       <div class="api-schema-field" data-slot="api-schema-field">
         <div class="api-schema-field-meta" data-slot="api-schema-field-meta">
@@ -63,7 +80,7 @@ const enumLabel = locale === "en" ? "Values" : locale === "zh-CN" ? "可选值" 
         {hasChildren && (
           <details class="api-schema-children" data-slot="accordion-item" open={childrenOpen}>
             <summary data-slot="accordion-trigger">
-              <span>{childLabel}</span>
+              <span>{mapValue ? mapChildLabel : childLabel}</span>
               <span class="api-schema-chevron" aria-hidden="true"></span>
             </summary>
             <Astro.self schema={childSchema} document={document} locale={locale} childrenOpen={childrenOpen} ancestorRefs={[...ancestorRefs, ...childRefs]} />
