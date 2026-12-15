@@ -96,7 +96,7 @@
           },
           "card_type": {
             "type": "string",
-            "description": "Card/Coupon type: cash Cash card, quote Market data card, fundamental Fundamental card, commission Commission-free card, ipo IPO privilege card, ipo_interest IPO financing interest card, ipo_commission IPO fee card, stock Stock card, stock_fragment Fractional share card, platform_fee_deduct Platform fee deduction card, finance_interest Margin financing interest card, fund_interest Fund interest-boost card, coffee_coupon Coffee coupon\n",
+            "description": "Card/Coupon type: cash Cash card, quote Market data card, fundamental Fundamental card, commission Commission-free card, ipo IPO privilege card, ipo_interest IPO financing interest card, ipo_commission IPO fee card, stock Stock card, stock_fragment Fractional share card, platform_fee_deduct Platform fee deduction card, finance_interest Margin financing interest card, fund_interest Fund interest-boost card, coffee_coupon Coffee coupon, fund_deduct Wealth deduction card, ai_benefit AI benefit card\n",
             "enum": [
               "cash",
               "quote",
@@ -110,7 +110,9 @@
               "platform_fee_deduct",
               "finance_interest",
               "fund_interest",
-              "coffee_coupon"
+              "fund_deduct",
+              "coffee_coupon",
+              "ai_benefit"
             ]
           },
           "title": {
@@ -127,7 +129,7 @@
           },
           "description": {
             "type": "string",
-            "description": "Client-facing description."
+            "description": "Client-facing card/coupon description."
           },
           "start_time": {
             "type": "string",
@@ -158,11 +160,11 @@
           },
           "amount": {
             "type": "string",
-            "description": "Associated amount"
+            "description": "Associated amount (card/coupon value)"
           },
           "activate_time": {
             "type": "string",
-            "description": "Card/Coupon activation time"
+            "description": "Card/Coupon activation time, as a Unix timestamp (in seconds)"
           },
           "invisible": {
             "type": "boolean",
@@ -170,7 +172,7 @@
           },
           "background": {
             "type": "string",
-            "description": "Card/Coupon background image"
+            "description": "Card/Coupon background image or background color"
           },
           "style": {
             "type": "string",
@@ -178,15 +180,32 @@
           },
           "account_channel": {
             "type": "string",
-            "description": "Account channels applicable to the card/coupon"
+            "description": "Broker channel applicable to the card/coupon"
           },
           "new_flag": {
             "type": "boolean",
             "description": "New card indicator"
           },
+          "available_trade_session": {
+            "type": "string",
+            "description": "Display text for the applicable trading sessions, localized to the request language. Multiple sessions are separated by an enumeration comma (、), for example “Intraday”. An empty string when the card template does not configure trading sessions."
+          },
+          "trade_sessions": {
+            "type": "array",
+            "description": "Raw enum values of the applicable trading sessions. Empty when the card template does not configure trading sessions:\n\n- `pre_market` - Pre-market\n- `intraday` - Intraday\n- `overnight` - Overnight\n- `intraday_with_extended` - Intraday plus pre-market and after-hours",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pre_market",
+                "intraday",
+                "overnight",
+                "intraday_with_extended"
+              ]
+            }
+          },
           "cash": {
             "type": "object",
-            "description": "Cash card information",
+            "description": "Cash card information (valid when card_type is cash)",
             "properties": {
               "receive_duration": {
                 "type": "string",
@@ -202,7 +221,7 @@
           },
           "commission": {
             "type": "object",
-            "description": "Commission-free card information",
+            "description": "Commission-free card information (valid when card_type is commission)",
             "properties": {
               "markets": {
                 "type": "array",
@@ -243,7 +262,7 @@
               },
               "commission_expired_time": {
                 "type": "string",
-                "description": "Commission-free expiry time (for commission-free cards currently in use)"
+                "description": "Commission-free expiry time, as a Unix timestamp (in seconds), for commission-free cards currently in use"
               },
               "superposition": {
                 "type": "boolean",
@@ -273,7 +292,7 @@
           },
           "ipo": {
             "type": "object",
-            "description": "IPO privilege card information",
+            "description": "IPO privilege card information (valid when card_type is ipo)",
             "properties": {
               "subscription_id": {
                 "type": "string",
@@ -283,7 +302,7 @@
           },
           "ipo_interest": {
             "type": "object",
-            "description": "IPO financing interest card information",
+            "description": "IPO financing interest card information (valid when card_type is ipo_interest)",
             "properties": {
               "discount_rate": {
                 "type": "string",
@@ -293,7 +312,7 @@
           },
           "ipo_commission": {
             "type": "object",
-            "description": "IPO fee card information",
+            "description": "IPO fee card information (valid when card_type is ipo_commission)",
             "properties": {
               "bz_types": {
                 "type": "array",
@@ -309,16 +328,24 @@
               "counter_id": {
                 "type": "string",
                 "description": "Specified IPO stock id; empty means no restriction"
+              },
+              "counter_name": {
+                "type": "string",
+                "description": "Name of the specified IPO stock"
               }
             }
           },
           "stock": {
             "type": "object",
-            "description": "Stock card information",
+            "description": "Stock card information (valid when card_type is stock)",
             "properties": {
               "counter_id": {
                 "type": "string",
                 "description": "Stock id"
+              },
+              "counter_name": {
+                "type": "string",
+                "description": "Stock name"
               },
               "amount": {
                 "type": "number",
@@ -331,16 +358,73 @@
                   "by_card_value",
                   "shares_number"
                 ]
+              },
+              "send_way": {
+                "type": "string",
+                "description": "Issuance method: card_exchange card/coupon redemption, account_transfer account transfer; an empty string means not configured",
+                "enum": [
+                  "card_exchange",
+                  "account_transfer",
+                  ""
+                ]
+              },
+              "optional_counters": {
+                "type": "array",
+                "description": "Selectable instruments",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "counter_id": {
+                      "type": "string",
+                      "description": "Instrument id, e.g. ST/US/AAPL"
+                    },
+                    "shares": {
+                      "type": "string",
+                      "description": "Instrument quantity"
+                    }
+                  }
+                }
+              },
+              "fallback": {
+                "type": "object",
+                "description": "Fallback instrument configuration",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Whether the fallback instrument is enabled"
+                  },
+                  "counter_id": {
+                    "type": "string",
+                    "description": "Fallback instrument id"
+                  },
+                  "shares": {
+                    "type": "string",
+                    "description": "Fallback instrument quantity"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "Fallback type"
+                  }
+                }
               }
             }
           },
           "stock_fragment": {
             "type": "object",
-            "description": "Fractional-share card information.",
+            "description": "Fractional-share card (stock cash card) information (valid when card_type is stock_fragment)",
             "properties": {
               "counter_id": {
                 "type": "string",
                 "description": "Applicable stock id; empty means fractional-share general card"
+              },
+              "counter_name": {
+                "type": "string",
+                "description": "Applicable stock name"
+              },
+              "market": {
+                "type": "string",
+                "deprecated": true,
+                "description": "Applicable market. Deprecated; use markets instead."
               },
               "markets": {
                 "type": "array",
@@ -351,7 +435,7 @@
               },
               "amounts": {
                 "type": "object",
-                "description": "Issuance quantity per market",
+                "description": "Issuance quantity per market, keyed by market",
                 "additionalProperties": {
                   "type": "string"
                 }
@@ -363,7 +447,7 @@
           },
           "platform_fee_deduct": {
             "type": "object",
-            "description": "Platform fee deduction card information",
+            "description": "Platform fee deduction card information (valid when card_type is platform_fee_deduct)",
             "properties": {
               "usage_count": {
                 "type": "string",
@@ -394,12 +478,16 @@
               "counter_id": {
                 "type": "string",
                 "description": "Applicable stock id"
+              },
+              "counter_name": {
+                "type": "string",
+                "description": "Applicable stock name"
               }
             }
           },
           "finance_interest": {
             "type": "object",
-            "description": "Financing interest card information",
+            "description": "Financing interest card information (valid when card_type is finance_interest)",
             "properties": {
               "discount_mode": {
                 "type": "integer",
@@ -417,11 +505,61 @@
           },
           "fund_interest": {
             "type": "object",
-            "description": "Fund interest-boost card information (structure is dynamic JSON; fields are not fixed)"
+            "description": "Fund interest-boost card information (valid when card_type is fund_interest; the structure is dynamic JSON and fields are not fixed)"
+          },
+          "fund_deduct": {
+            "type": "object",
+            "description": "Wealth deduction card information (valid when card_type is fund_deduct)",
+            "properties": {
+              "min_order_amount": {
+                "type": "string",
+                "description": "Minimum order amount; an empty string or 0 means no threshold"
+              },
+              "min_order_currency": {
+                "type": "string",
+                "description": "Currency of the threshold; empty means the same currency as the card’s face value"
+              },
+              "max_risk_level": {
+                "type": "integer",
+                "description": "Highest applicable product risk level; 1–5 correspond to R1–R5. Absent or 0 means not configured."
+              },
+              "underlying_type": {
+                "type": "string",
+                "description": "Applicable scope type: range by product range, specified specific products",
+                "enum": [
+                  "range",
+                  "specified"
+                ]
+              },
+              "underlying_values": {
+                "type": "array",
+                "description": "Applicable scope values (product range keys or specified product codes)",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "underlying_names": {
+                "type": "array",
+                "description": "Applicable scope names, for display",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "order_types": {
+                "type": "array",
+                "description": "Applicable order types: purchase subscription",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "purchase"
+                  ]
+                }
+              }
+            }
           },
           "coffee_coupon": {
             "type": "object",
-            "description": "Coffee coupon information",
+            "description": "Coffee coupon information (valid when card_type is coffee_coupon)",
             "properties": {
               "coupon_channel": {
                 "type": "string",
@@ -445,7 +583,11 @@
               },
               "period_type": {
                 "type": "string",
-                "description": "Period type (effective when use_limit is period), e.g. day"
+                "description": "Period type (effective when use_limit is period): day daily; an empty string means no period",
+                "enum": [
+                  "day",
+                  ""
+                ]
               },
               "coupon_id": {
                 "type": "string",
@@ -468,24 +610,63 @@
               },
               "store_list": {
                 "type": "array",
-                "description": "Stores where the coupon can be used. The item schema is not defined.",
+                "description": "Stores where the coupon can be used (used when is_available_all_store is false).",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "store_id": {
+                      "type": "string",
+                      "description": "Store id"
+                    },
+                    "store_name": {
+                      "type": "string",
+                      "description": "Store name"
+                    }
+                  }
                 }
               }
             }
           },
           "crypto": {
             "type": "object",
-            "description": "Virtual asset card information. The object schema is not defined."
+            "description": "Crypto card information",
+            "properties": {
+              "optional_counters": {
+                "type": "array",
+                "description": "Selectable instruments, 1 to 20 items",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "counter_id": {
+                      "type": "string",
+                      "description": "Instrument id, e.g. VA/BKKT/BTCUSD"
+                    }
+                  }
+                }
+              },
+              "fallback": {
+                "type": "object",
+                "description": "Fallback instrument configuration",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Whether the fallback instrument is enabled"
+                  },
+                  "counter_id": {
+                    "type": "string",
+                    "description": "Fallback instrument id"
+                  }
+                }
+              }
+            }
           },
           "ai_benefit": {
             "type": "object",
-            "description": "AI benefit card information.",
+            "description": "AI benefit card information (valid when card_type is ai_benefit)",
             "properties": {
               "benefit_tag": {
                 "type": "string",
-                "description": "Entitlement tag"
+                "description": "AI entitlement tag"
               },
               "benefit_days": {
                 "type": "integer",
@@ -493,11 +674,11 @@
               },
               "benefit_start": {
                 "type": "string",
-                "description": "Entitlement start time"
+                "description": "Entitlement start time, as a Unix timestamp (in seconds); returned after activation"
               },
               "benefit_end": {
                 "type": "string",
-                "description": "Entitlement end time"
+                "description": "Entitlement end time, as a Unix timestamp (in seconds); returned after activation"
               }
             }
           },
@@ -551,7 +732,7 @@
       },
       "RewardsCardQuote": {
         "type": "object",
-        "description": "Market data card / Fundamental card information",
+        "description": "Market data card / Fundamental card information (valid when card_type is quote or fundamental)",
         "properties": {
           "quote_duration": {
             "type": "string",
@@ -574,15 +755,37 @@
           },
           "current_end_time": {
             "type": "string",
-            "description": "Current expiration time"
+            "description": "Current expiration time, as a Unix timestamp (in seconds)"
           },
           "manual_activate": {
             "type": "boolean",
             "description": "Requires manual activation"
           },
-          "need_certify": {
+          "investor_type": {
+            "type": "integer",
+            "description": "Applicable investor type:\n\n- `0` - Any\n- `1` - Non-professional investor\n- `2` - Professional investor",
+            "enum": [
+              0,
+              1,
+              2
+            ]
+          },
+          "pair_spu_no": {
+            "type": "string",
+            "description": "spu_no of the market data product in the counterpart edition"
+          },
+          "inapplicable": {
             "type": "boolean",
-            "description": "Requires professional investor accreditation"
+            "description": "Whether the current Client’s investor type does not match this card; false means the card applies"
+          },
+          "member_investor_type": {
+            "type": "integer",
+            "description": "Current Client’s investor type:\n\n- `0` - Not verified\n- `1` - Non-professional investor\n- `2` - Professional investor",
+            "enum": [
+              0,
+              1,
+              2
+            ]
           }
         }
       },
@@ -3466,7 +3669,7 @@
           "Rewards"
         ],
         "summary": "Get Client's Coupons/Cards List",
-        "description": "Paginated query of the various coupons/cards a Client holds (cash cards, market-data cards, fundamental cards, commission-free cards, IPO privilege cards, stock cards, fractional-share cards, platform fee offset cards, financing interest cards, fund interest-boost cards, coffee vouchers, AI benefit cards, etc.), supporting filtering by status and card type.",
+        "description": "Paginated query of the various coupons/cards a Client holds (cash cards, market-data cards, fundamental cards, commission-free cards, IPO benefit cards, stock cards, fractional-share cards, platform fee offset cards, financing interest cards, fund interest-boost cards, wealth deduction cards, coffee vouchers, AI benefit cards, etc.), supporting filtering by status and card type. Returns the information needed to display the card face and card details, including applicable markets, applicable instruments, applicable trading sessions, and validity period.",
         "operationId": "getRewardsCardList",
         "parameters": [
           {
@@ -3492,7 +3695,7 @@
           {
             "name": "card_status",
             "in": "query",
-            "required": false,
+            "required": true,
             "description": "Coupon/voucher status filter：\n\n- `-1` - Not expired\n- `2` - Expired",
             "schema": {
               "type": "string",
@@ -3507,7 +3710,7 @@
             "name": "card_type",
             "in": "query",
             "required": false,
-            "description": "Card type filter; empty returns all. Aggregate tabs: ipo_tab (IPO benefit card aggregated), quote_tab (merged quote/fundamental cards); single card types: cash, quote, fundamental, commission, ipo, ipo_interest, ipo_commission, stock, stock_fragment, platform_fee_deduct, finance_interest, fund_interest, coffee_coupon\n",
+            "description": "Card type filter; empty returns all.\n\n- Aggregate tabs: ipo_tab benefit cards (IPO privilege, IPO financing interest, and IPO fee cards combined), quote_tab market data cards (market data and fundamental cards combined)\n- Single card types: cash Cash card, quote Market data card, fundamental Fundamental card, commission Commission-free card, ipo IPO privilege card, ipo_interest IPO financing interest card, ipo_commission IPO fee card, stock Stock card, stock_fragment Fractional share card, platform_fee_deduct Platform fee deduction card, finance_interest Margin financing interest card, fund_interest Fund interest-boost card, fund_deduct Wealth deduction card, coffee_coupon Coffee coupon, ai_benefit AI benefit card\n",
             "schema": {
               "type": "string"
             }
@@ -3516,7 +3719,7 @@
             "name": "tag_key",
             "in": "query",
             "required": false,
-            "description": "Card tag_key; 0 means all; used for tab-mode filtering",
+            "description": "Card tag key; 0 means all, and other values come from tags[].key in the response. Used for tab-mode filtering.",
             "schema": {
               "type": "string"
             },
@@ -3562,7 +3765,7 @@
                             },
                             "total": {
                               "type": "string",
-                              "description": "Total count"
+                              "description": "Total number of cards/coupons"
                             },
                             "expired_count": {
                               "type": "string",
@@ -3592,14 +3795,14 @@
                             "valid_card_types": {
                               "type": "array",
                               "deprecated": true,
-                              "description": "Valid card types list (protobuf annotation: to be deprecated)",
+                              "description": "List of valid card types. To be deprecated; use valid_types instead.",
                               "items": {
                                 "type": "string"
                               }
                             },
                             "valid_types": {
                               "type": "object",
-                              "description": "Key is card type; value indicates whether there are new records for that type (used to show a red-dot indicator)",
+                              "description": "Card types the Client holds. The key is the card type (including aggregate tabs), and the value indicates whether that type has new cards (used to show a red-dot indicator).",
                               "additionalProperties": {
                                 "type": "boolean"
                               }
@@ -3623,7 +3826,7 @@
                         "title_sec": "",
                         "member_id": "<MEMBER_ID>",
                         "cover": "https://assets.lbctrl.com/uploads/045892a9-67c6-490a-96b6-b051b94b5fb0/e_voucher_icon.png",
-                        "description": "Redeemable at Longbridge Café",
+                        "description": "Where to use\nLongbridge Café | 26 Nathan Road, Tsim Sha Tsui, Kowloon, Hong Kong\nHow to use\nWhen ordering in store, show this coupon’s QR code under “Broker App - My Coupons”.\nTerms of use\n1. This card gives 50% off regular-priced coffee drinks, limited to one cup per day.\n2. Each day’s benefit can be used only on that day and is forfeited if unused.\n3. Each order can use only this card’s benefit. It cannot be exchanged for cash, gives no change, and cannot be combined with other offers.\n4. If an order that used this card’s benefit is refunded, that day’s benefit is not restored.\n5. This coupon is for the holder’s use only and cannot be transferred. Screenshots and redemption by others are not accepted.",
                         "start_time": "1759075200",
                         "end_time": "8078543998",
                         "card_status": 0,
@@ -3670,6 +3873,142 @@
                         },
                         "crypto": null,
                         "ai_benefit": null
+                      },
+                      {
+                        "card_id": "<CARD_ID>",
+                        "card_type": "commission",
+                        "title": "Full Commission-Free Card",
+                        "title_sec": "Lifetime commission-free US stocks",
+                        "member_id": "<MEMBER_ID>",
+                        "cover": "https://pub.pbkrs.com/files/202211/fFqUa4XMR9Ffahbk/icon.png?x-oss-process=style/2048",
+                        "description": "Lifetime commission-free eligibility for US stock trading",
+                        "start_time": "1749712742",
+                        "end_time": "8061146341",
+                        "card_status": 4,
+                        "detail": "Lifetime commission-free eligibility for US stock trading",
+                        "currency": "USD",
+                        "amount": "10000",
+                        "activate_time": "1749712742",
+                        "invisible": false,
+                        "background": "https://pub.pbkrs.com/files/202211/i4q2WUmLkGz2XT94/background.png?x-oss-process=style/2048",
+                        "style": "",
+                        "cash": null,
+                        "quote": null,
+                        "fundamental": null,
+                        "commission": {
+                          "markets": [
+                            "US"
+                          ],
+                          "rebate_rate": "1.00",
+                          "bz_types": [
+                            0,
+                            2,
+                            3
+                          ],
+                          "commission_duration": "31536000000",
+                          "commission_balance": "10000",
+                          "unlimited": 2,
+                          "commission_expired_time": "0",
+                          "superposition": false,
+                          "settlement_model": "",
+                          "usage_count": "0",
+                          "lave_usage_count": "0"
+                        },
+                        "ipo": null,
+                        "ipo_interest": null,
+                        "ipo_commission": null,
+                        "stock": null,
+                        "stock_fragment": null,
+                        "platform_fee_deduct": null,
+                        "finance_interest": null,
+                        "fund_interest": null,
+                        "receive_duration": "0",
+                        "quote_duration": "0",
+                        "markets": [
+                          "US"
+                        ],
+                        "rebate_rate": "1.00",
+                        "bz_types": [
+                          0,
+                          2,
+                          3
+                        ],
+                        "commission_balance": "10000",
+                        "commission_duration": "31536000000",
+                        "subscription_id": "",
+                        "account_channel": "lb",
+                        "new_flag": false,
+                        "coffee_coupon": null,
+                        "crypto": null,
+                        "ai_benefit": null
+                      },
+                      {
+                        "card_id": "<CARD_ID>",
+                        "card_type": "commission",
+                        "title": "Full Commission-Free Card",
+                        "title_sec": "Lifetime commission-free HK stocks",
+                        "member_id": "<MEMBER_ID>",
+                        "cover": "https://pub.pbkrs.com/files/202211/fFqUa4XMR9Ffahbk/icon.png?x-oss-process=style/2048",
+                        "description": "Lifetime commission-free eligibility for HK stock trading",
+                        "start_time": "1749712742",
+                        "end_time": "8061146341",
+                        "card_status": 4,
+                        "detail": "Lifetime commission-free eligibility for HK stock trading",
+                        "currency": "USD",
+                        "amount": "10000",
+                        "activate_time": "1749712742",
+                        "invisible": false,
+                        "background": "https://pub.pbkrs.com/files/202211/i4q2WUmLkGz2XT94/background.png?x-oss-process=style/2048",
+                        "style": "",
+                        "cash": null,
+                        "quote": null,
+                        "fundamental": null,
+                        "commission": {
+                          "markets": [
+                            "HK"
+                          ],
+                          "rebate_rate": "1.00",
+                          "bz_types": [
+                            0,
+                            2,
+                            3
+                          ],
+                          "commission_duration": "31536000000",
+                          "commission_balance": "10000",
+                          "unlimited": 2,
+                          "commission_expired_time": "0",
+                          "superposition": false,
+                          "settlement_model": "",
+                          "usage_count": "0",
+                          "lave_usage_count": "0"
+                        },
+                        "ipo": null,
+                        "ipo_interest": null,
+                        "ipo_commission": null,
+                        "stock": null,
+                        "stock_fragment": null,
+                        "platform_fee_deduct": null,
+                        "finance_interest": null,
+                        "fund_interest": null,
+                        "receive_duration": "0",
+                        "quote_duration": "0",
+                        "markets": [
+                          "HK"
+                        ],
+                        "rebate_rate": "1.00",
+                        "bz_types": [
+                          0,
+                          2,
+                          3
+                        ],
+                        "commission_balance": "10000",
+                        "commission_duration": "31536000000",
+                        "subscription_id": "",
+                        "account_channel": "lb",
+                        "new_flag": false,
+                        "coffee_coupon": null,
+                        "crypto": null,
+                        "ai_benefit": null
                       }
                     ],
                     "bottom_list": [],
@@ -3694,6 +4033,22 @@
                 },
                 "x-example-kind": "sanitized-captured",
                 "x-example-source": "source-capture"
+              }
+            }
+          },
+          "400": {
+            "description": "The service rejected the request because a business rule or input validation failed. Review the business codes and correct the request before retrying.",
+            "x-business-codes": [
+              {
+                "code": 400,
+                "description": "card_status is missing or is not -1 or 2; message indicates a parameter error"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                }
               }
             }
           }
