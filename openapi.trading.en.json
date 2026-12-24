@@ -2195,6 +2195,43 @@
             "description": "iOS/macOS in-app purchase (IAP) product id"
           }
         }
+      },
+      "DcaSmartInvestConfig": {
+        "type": "object",
+        "description": "Smart recurring investment parameters for stock recurring investment. The multiplier of each installment is adjusted by how far the security price deviates from the baseline",
+        "properties": {
+          "anchor": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              0,
+              1,
+              2
+            ],
+            "description": "Smart recurring investment mode:\n- 0: Not specified\n- 1: Cost mode, which uses the average cost of the plan as the baseline\n- 2: Moving average mode, which uses the moving average of the security as the baseline\n"
+          },
+          "ma_period": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Moving average period, such as 250; valid only in moving average mode"
+          },
+          "lower_deviation": {
+            "type": "string",
+            "description": "Lower bound of the deviation range, as a decimal ratio; for example, -0.15 means 15% below the baseline"
+          },
+          "upper_deviation": {
+            "type": "string",
+            "description": "Upper bound of the deviation range, as a decimal ratio; for example, 0.15 means 15% above the baseline"
+          },
+          "lower_multiplier": {
+            "type": "string",
+            "description": "Investment multiplier applied when the deviation is at or below the lower bound, such as 1.5"
+          },
+          "upper_multiplier": {
+            "type": "string",
+            "description": "Investment multiplier applied when the deviation is at or above the upper bound, such as 0.5"
+          }
+        }
       }
     }
   },
@@ -19696,6 +19733,1257 @@
             }
           }
         }
+      }
+    },
+    "/v1/dailycoins/create": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Create Stock Recurring Investment Plan",
+        "description": "Creates a stock recurring investment plan for the specified security. The plan can invest by amount or by quantity, at a daily, weekly, every-two-weeks, or monthly frequency. Smart recurring investment can also be turned on when investing by amount. Used to confirm and submit the plan on the recurring investment creation page.\n",
+        "operationId": "postV1DailycoinsCreate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "counter_id": {
+                    "type": "string",
+                    "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700)"
+                  },
+                  "strategy_type": {
+                    "type": "string",
+                    "enum": [
+                      "FixedAmount",
+                      "FixedQuantity"
+                    ],
+                    "description": "Investment method; omitting it is equivalent to FixedAmount:\n- FixedAmount: Invest by amount\n- FixedQuantity: Invest by quantity\n"
+                  },
+                  "per_invest_amount": {
+                    "type": "string",
+                    "description": "Amount per installment; pass it when investing by amount"
+                  },
+                  "per_invest_quantity": {
+                    "type": "string",
+                    "description": "Number of lots per installment (in lots, not shares); pass it when investing by quantity"
+                  },
+                  "invest_frequency": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "Weekly",
+                      "Fortnightly",
+                      "Monthly"
+                    ],
+                    "description": "Investment frequency:\n- Daily: Daily\n- Weekly: Weekly\n- Fortnightly: Every two weeks\n- Monthly: Monthly\n"
+                  },
+                  "invest_day_of_week": {
+                    "type": "string",
+                    "enum": [
+                      "Mon",
+                      "Tue",
+                      "Wed",
+                      "Thu",
+                      "Fri"
+                    ],
+                    "description": "Investment day of the week; valid only when invest_frequency is Weekly or Fortnightly:\n- Mon: Monday\n- Tue: Tuesday\n- Wed: Wednesday\n- Thu: Thursday\n- Fri: Friday\n"
+                  },
+                  "invest_day_of_month": {
+                    "type": "string",
+                    "description": "Investment day of the month, from 1 to 28; valid only when invest_frequency is Monthly"
+                  },
+                  "allow_margin_finance": {
+                    "type": "boolean",
+                    "description": "Whether margin financing is allowed"
+                  },
+                  "smart_enabled": {
+                    "type": "boolean",
+                    "description": "Whether to turn on smart recurring investment; valid only when investing by amount. Off by default if omitted"
+                  },
+                  "smart_invest_config": {
+                    "description": "Smart recurring investment parameters; pass them when turning on smart recurring investment. ma_period is needed only in moving average mode; all other fields must be passed",
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/DcaSmartInvestConfig"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "counter_id",
+                  "invest_frequency"
+                ]
+              },
+              "example": {
+                "counter_id": "ST/US/AAPL",
+                "per_invest_amount": "100",
+                "invest_frequency": "Weekly",
+                "invest_day_of_week": "Mon",
+                "invest_day_of_month": "",
+                "allow_margin_finance": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Create stock recurring investment plan” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "plan_id": {
+                              "type": "string",
+                              "description": "ID of the newly created recurring investment plan"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/update": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Modify Stock Recurring Investment Plan",
+        "description": "Modifies an existing stock recurring investment plan, including the amount or quantity per installment, investment frequency, investment day, whether margin financing is allowed, and the smart recurring investment parameters. Used on the plan edit page.\n",
+        "operationId": "postV1DailycoinsUpdate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "plan_id": {
+                    "type": "string",
+                    "description": "ID of the recurring investment plan to modify"
+                  },
+                  "strategy_type": {
+                    "type": "string",
+                    "enum": [
+                      "FixedAmount",
+                      "FixedQuantity"
+                    ],
+                    "description": "Investment method. It must match the original plan and cannot be switched:\n- FixedAmount: Invest by amount\n- FixedQuantity: Invest by quantity\n"
+                  },
+                  "per_invest_amount": {
+                    "type": "string",
+                    "description": "Amount per installment; pass it when investing by amount"
+                  },
+                  "per_invest_quantity": {
+                    "type": "string",
+                    "description": "Number of lots per installment (in lots, not shares); pass it when investing by quantity"
+                  },
+                  "invest_frequency": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "Weekly",
+                      "Fortnightly",
+                      "Monthly"
+                    ],
+                    "description": "Investment frequency:\n- Daily: Daily\n- Weekly: Weekly\n- Fortnightly: Every two weeks\n- Monthly: Monthly\n"
+                  },
+                  "invest_day_of_week": {
+                    "type": "string",
+                    "enum": [
+                      "Mon",
+                      "Tue",
+                      "Wed",
+                      "Thu",
+                      "Fri"
+                    ],
+                    "description": "Investment day of the week; valid only when invest_frequency is Weekly or Fortnightly:\n- Mon: Monday\n- Tue: Tuesday\n- Wed: Wednesday\n- Thu: Thursday\n- Fri: Friday\n"
+                  },
+                  "invest_day_of_month": {
+                    "type": "string",
+                    "description": "Investment day of the month, from 1 to 28; valid only when invest_frequency is Monthly"
+                  },
+                  "allow_margin_finance": {
+                    "type": "boolean",
+                    "description": "Whether margin financing is allowed"
+                  },
+                  "smart_enabled": {
+                    "type": "boolean",
+                    "description": "Whether to turn on smart recurring investment; valid only when investing by amount. If omitted, the setting is unchanged"
+                  },
+                  "smart_invest_config": {
+                    "description": "Smart recurring investment parameters; pass them when turning on smart recurring investment. ma_period is needed only in moving average mode; all other fields must be passed",
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/DcaSmartInvestConfig"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "plan_id",
+                  "invest_frequency"
+                ]
+              },
+              "example": {
+                "plan_id": "<PLAN_ID>",
+                "per_invest_amount": "200",
+                "invest_frequency": "Monthly",
+                "invest_day_of_week": "",
+                "invest_day_of_month": "15",
+                "allow_margin_finance": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Modify stock recurring investment plan” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "plan_id": {
+                              "type": "string",
+                              "description": "ID of the modified recurring investment plan"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/toggle": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Change Stock Recurring Investment Plan Status",
+        "description": "Pauses, resumes, or ends a stock recurring investment plan. Used for the pause, resume, and end actions on the plan details page.\n",
+        "operationId": "postV1DailycoinsToggle",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "plan_id": {
+                    "type": "string",
+                    "description": "Recurring investment plan ID"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "Active",
+                      "Suspended",
+                      "Finished"
+                    ],
+                    "description": "Target status to change to:\n- Active: Resume\n- Suspended: Pause\n- Finished: End\n"
+                  },
+                  "remark": {
+                    "type": "string",
+                    "description": "Remarks"
+                  }
+                },
+                "required": [
+                  "plan_id",
+                  "status"
+                ]
+              },
+              "example": {
+                "plan_id": "<PLAN_ID>",
+                "status": "Suspended"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Change stock recurring investment plan status” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "description": "Empty object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/query": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Get Stock Recurring Investment Plan List",
+        "description": "Gets the stock recurring investment plans of the current account with pagination. Plans can be filtered by plan ID, security, market, and status; pass plan_id to get the details of a single plan. Used on the plan details page, in the My Recurring Investments list, and for recurring investment orders on the stock page.\n",
+        "operationId": "getV1DailycoinsQuery",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "query",
+            "required": false,
+            "description": "Recurring investment plan ID; pass it to query a single plan",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "counter_id",
+            "in": "query",
+            "required": false,
+            "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700); pass it to filter by security",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "required": false,
+            "description": "Market, such as US, HK, or SG; if omitted, all markets are returned",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Plan status; if omitted, plans in all statuses are returned. To filter by multiple statuses, repeat the parameter, such as status=Active&status=Suspended:\n- Active: Active\n- Suspended: Paused\n- Finished: Ended\n",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Active",
+                  "Suspended",
+                  "Finished"
+                ]
+              }
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page number, starting from 1",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of items per page",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Get stock recurring investment plan list” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "plans": {
+                              "type": "array",
+                              "description": "List of recurring investment plans",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "plan_id": {
+                                    "type": "string",
+                                    "description": "Recurring investment plan ID"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Active",
+                                      "Suspended",
+                                      "Finished"
+                                    ],
+                                    "description": "Plan status:\n- Active: Active\n- Suspended: Paused\n- Finished: Ended\n"
+                                  },
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700)"
+                                  },
+                                  "stock_name": {
+                                    "type": "string",
+                                    "description": "Security name"
+                                  },
+                                  "market": {
+                                    "type": "string",
+                                    "description": "Market of the security, such as US, HK, or SG"
+                                  },
+                                  "member_id": {
+                                    "type": "string",
+                                    "description": "User ID"
+                                  },
+                                  "aaid": {
+                                    "type": "string",
+                                    "description": "Account aaid"
+                                  },
+                                  "account_channel": {
+                                    "type": "string",
+                                    "description": "Broker channel"
+                                  },
+                                  "display_account": {
+                                    "type": "string",
+                                    "description": "Securities account number"
+                                  },
+                                  "strategy_type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "FixedAmount",
+                                      "FixedQuantity"
+                                    ],
+                                    "description": "Investment method; an empty value is equivalent to FixedAmount:\n- FixedAmount: Invest by amount\n- FixedQuantity: Invest by quantity\n"
+                                  },
+                                  "per_invest_amount": {
+                                    "type": "string",
+                                    "description": "Amount per installment; returned when investing by amount"
+                                  },
+                                  "per_invest_quantity": {
+                                    "type": "string",
+                                    "description": "Number of lots per installment (in lots, not shares); returned when investing by quantity"
+                                  },
+                                  "buy_lot_size": {
+                                    "type": "string",
+                                    "description": "Shares per lot of the security; 1 for US stocks"
+                                  },
+                                  "invest_frequency": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Daily",
+                                      "Weekly",
+                                      "Fortnightly",
+                                      "Monthly"
+                                    ],
+                                    "description": "Investment frequency:\n- Daily: Daily\n- Weekly: Weekly\n- Fortnightly: Every two weeks\n- Monthly: Monthly\n"
+                                  },
+                                  "invest_day_of_week": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Mon",
+                                      "Tue",
+                                      "Wed",
+                                      "Thu",
+                                      "Fri"
+                                    ],
+                                    "description": "Investment day of the week; valid only when the frequency is Weekly or Fortnightly:\n- Mon: Monday\n- Tue: Tuesday\n- Wed: Wednesday\n- Thu: Thursday\n- Fri: Friday\n"
+                                  },
+                                  "invest_day_of_month": {
+                                    "type": "string",
+                                    "description": "Investment day of the month, from 1 to 28; valid only when the frequency is Monthly"
+                                  },
+                                  "allow_margin_finance": {
+                                    "type": "boolean",
+                                    "description": "Whether margin financing is allowed"
+                                  },
+                                  "alter_hours": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "Recurring investment reminder time, as the number of hours in advance; 0 means no reminder"
+                                  },
+                                  "next_trd_date": {
+                                    "type": "string",
+                                    "description": "Trade date of the next investment, as a Unix timestamp (in seconds); 0 means there is none"
+                                  },
+                                  "issue_number": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "Number of installments invested"
+                                  },
+                                  "cum_amount": {
+                                    "type": "string",
+                                    "description": "Total invested amount"
+                                  },
+                                  "cum_quantity": {
+                                    "type": "string",
+                                    "description": "Total invested quantity, in shares"
+                                  },
+                                  "average_cost": {
+                                    "type": "string",
+                                    "description": "Average cost"
+                                  },
+                                  "cum_profit": {
+                                    "type": "string",
+                                    "description": "Total P/L"
+                                  },
+                                  "smart_enabled": {
+                                    "type": "boolean",
+                                    "description": "Whether smart recurring investment is turned on"
+                                  },
+                                  "smart_invest_config": {
+                                    "description": "Smart recurring investment parameters. The original parameters are still returned after smart recurring investment is turned off; empty if never configured",
+                                    "allOf": [
+                                      {
+                                        "$ref": "#/components/schemas/DcaSmartInvestConfig"
+                                      }
+                                    ]
+                                  },
+                                  "created_at": {
+                                    "type": "string",
+                                    "description": "Creation time, as a Unix timestamp (in seconds)"
+                                  },
+                                  "updated_at": {
+                                    "type": "string",
+                                    "description": "Update time, as a Unix timestamp (in seconds)"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The service rejected the request because a business rule or input validation failed. Review the business codes and correct the request before retrying.",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "Client authentication failed. The signed-in Client has no available securities account"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "Client authentication failed",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/query-records": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Get Stock Recurring Investment Plan Execution Records",
+        "description": "Gets the execution records of each installment of the specified stock recurring investment plan with pagination, including order and fill information and rejection reasons. Used for the recurring investment record list on the plan details page.\n",
+        "operationId": "getV1DailycoinsQueryRecords",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "query",
+            "required": true,
+            "description": "Recurring investment plan ID",
+            "schema": {
+              "type": "string"
+            },
+            "example": "<PLAN_ID>"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page number, starting from 1",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of items per page",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Get stock recurring investment plan execution records” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "records": {
+                              "type": "array",
+                              "description": "List of recurring investment execution records",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "created_at": {
+                                    "type": "string",
+                                    "description": "Creation time, as a Unix timestamp (in seconds)"
+                                  },
+                                  "updated_at": {
+                                    "type": "string",
+                                    "description": "Update time, as a Unix timestamp (in seconds)"
+                                  },
+                                  "order_id": {
+                                    "type": "string",
+                                    "description": "Order ID, which can be used to open the order details"
+                                  },
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700)"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "description": "Order status; RejectedStatus means the order has been rejected"
+                                  },
+                                  "action": {
+                                    "type": "string",
+                                    "description": "Order side"
+                                  },
+                                  "order_type": {
+                                    "type": "string",
+                                    "description": "Order type"
+                                  },
+                                  "price": {
+                                    "type": "string",
+                                    "description": "Order price"
+                                  },
+                                  "quantity": {
+                                    "type": "string",
+                                    "description": "Order quantity"
+                                  },
+                                  "executed_qty": {
+                                    "type": "string",
+                                    "description": "Filled quantity"
+                                  },
+                                  "executed_price": {
+                                    "type": "string",
+                                    "description": "Filled price"
+                                  },
+                                  "executed_amount": {
+                                    "type": "string",
+                                    "description": "Filled amount"
+                                  },
+                                  "rejected_reason": {
+                                    "type": "string",
+                                    "description": "Rejection reason; returned when the order is rejected"
+                                  },
+                                  "smart_multiplier": {
+                                    "type": "string",
+                                    "description": "Smart recurring investment multiplier actually applied to this installment, such as 1.29; 1 when smart recurring investment is not turned on"
+                                  }
+                                }
+                              }
+                            },
+                            "has_more": {
+                              "type": "boolean",
+                              "description": "Whether more data is available"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The service rejected the request because a business rule or input validation failed. Review the business codes and correct the request before retrying.",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "Client authentication failed. The signed-in Client has no available securities account"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "Client authentication failed",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/statistic": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Get Stock Recurring Investment Statistics",
+        "description": "Gets the stock recurring investment summary of the current account, including the total invested amount, total P/L, number of plans in each status, and number of days until the next investment. The summary can be queried by security. Used in the header of the My Recurring Investments page and on the recurring investment creation page.\n",
+        "operationId": "getV1DailycoinsStatistic",
+        "parameters": [
+          {
+            "name": "counter_id",
+            "in": "query",
+            "required": false,
+            "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700); if omitted, all securities are included in the statistics",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Get stock recurring investment statistics” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "total_amount": {
+                              "type": "string",
+                              "description": "Total invested amount, in USD"
+                            },
+                            "total_profit": {
+                              "type": "string",
+                              "description": "Total P/L, in USD"
+                            },
+                            "active_count": {
+                              "type": "string",
+                              "description": "Number of active plans"
+                            },
+                            "suspended_count": {
+                              "type": "string",
+                              "description": "Number of paused plans"
+                            },
+                            "finished_count": {
+                              "type": "string",
+                              "description": "Number of ended plans"
+                            },
+                            "rest_days": {
+                              "type": "string",
+                              "description": "Number of days until the next investment"
+                            },
+                            "nearest_plans": {
+                              "type": "array",
+                              "description": "Recurring investment plans scheduled for the nearest investment day",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700)"
+                                  },
+                                  "plan_id": {
+                                    "type": "string",
+                                    "description": "Recurring investment plan ID"
+                                  }
+                                }
+                              }
+                            },
+                            "invested_markets": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "Markets that already have recurring investment plans, such as US, HK, or SG. Only active and paused plans are counted. The value is not affected by counter_id; all such markets of the account are always returned"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The service rejected the request because a business rule or input validation failed. Review the business codes and correct the request before retrying.",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "Client authentication failed. The signed-in Client has no available securities account"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "Client authentication failed",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/calc-trd-date": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Calculate Stock Recurring Investment Trade Date",
+        "description": "Calculates the trade date of the nearest investment from the security, investment frequency, and investment day. Used on the recurring investment creation page to show the first investment date after the Client selects the investment schedule.\n",
+        "operationId": "postV1DailycoinsCalcTrdDate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "counter_id": {
+                    "type": "string",
+                    "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700)"
+                  },
+                  "invest_frequency": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "Weekly",
+                      "Fortnightly",
+                      "Monthly"
+                    ],
+                    "description": "Investment frequency:\n- Daily: Daily\n- Weekly: Weekly\n- Fortnightly: Every two weeks\n- Monthly: Monthly\n"
+                  },
+                  "invest_day_of_week": {
+                    "type": "string",
+                    "enum": [
+                      "Mon",
+                      "Tue",
+                      "Wed",
+                      "Thu",
+                      "Fri"
+                    ],
+                    "description": "Investment day of the week; required when invest_frequency is Weekly or Fortnightly:\n- Mon: Monday\n- Tue: Tuesday\n- Wed: Wednesday\n- Thu: Thursday\n- Fri: Friday\n"
+                  },
+                  "invest_day_of_month": {
+                    "type": "string",
+                    "description": "Investment day of the month, from 1 to 28; required when invest_frequency is Monthly"
+                  }
+                },
+                "required": [
+                  "counter_id",
+                  "invest_frequency"
+                ]
+              },
+              "example": {
+                "counter_id": "ST/US/AAPL",
+                "invest_frequency": "Weekly",
+                "invest_day_of_week": "Mon",
+                "invest_day_of_month": ""
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Calculate stock recurring investment trade date” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "trade_date": {
+                              "type": "string",
+                              "description": "Investment trade date, as a Unix timestamp (in seconds)"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "code": 0,
+                  "message": "success",
+                  "data": {
+                    "trade_date": "1798470000"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The service rejected the request because a business rule or input validation failed. Review the business codes and correct the request before retrying.",
+            "x-business-codes": [
+              {
+                "code": 603001,
+                "description": "Invalid parameter; for example, invest_frequency is missing, or the corresponding investment day is missing when the frequency is Weekly or Monthly"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/batch-check-support": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Batch Check Security Support for Recurring Investment",
+        "description": "Queries, in batch, whether securities support stock recurring investment, and whether they support investing by amount or by quantity. Used on trading-related pages to determine whether to show the recurring investment entry point.\n",
+        "operationId": "postV1DailycoinsBatchCheckSupport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "counter_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "List of security codes in the format type/market/code (such as ST/US/AAPL or ST/HK/700)"
+                  }
+                },
+                "required": [
+                  "counter_ids"
+                ]
+              },
+              "example": {
+                "counter_ids": [
+                  "ST/US/AAPL",
+                  "ST/HK/700"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Batch check security support for recurring investment” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "infos": {
+                              "type": "array",
+                              "description": "Recurring investment support of each security",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700)"
+                                  },
+                                  "regular_saving_plan_type": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "enum": [
+                                      0,
+                                      1,
+                                      2,
+                                      3
+                                    ],
+                                    "description": "Supported investment methods:\n- 0: Recurring investment not supported\n- 1: By amount only\n- 2: By quantity only\n- 3: By amount and by quantity\n"
+                                  },
+                                  "support_regular_saving": {
+                                    "type": "boolean",
+                                    "description": "Whether investing by amount is supported. This is a legacy field; use regular_saving_plan_type instead"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The service rejected the request because a business rule or input validation failed. Review the business codes and correct the request before retrying.",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "Client authentication failed. The signed-in Client has no available securities account"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "Client authentication failed",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/update-alter-hours": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Update Stock Recurring Investment Reminder Time",
+        "description": "Sets how long before a stock recurring investment is executed the current account receives a reminder. The setting applies to all recurring investment plans under the account. Used for the reminder setting on the page shown after a plan is created.\n",
+        "operationId": "postV1DailycoinsUpdateAlterHours",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "alter_hours": {
+                    "type": "integer",
+                    "format": "int32",
+                    "enum": [
+                      0,
+                      1,
+                      6,
+                      12
+                    ],
+                    "description": "Number of hours in advance to send the reminder:\n- 0: No reminder\n- 1: 1 hour in advance\n- 6: 6 hours in advance\n- 12: 12 hours in advance\n"
+                  }
+                },
+                "required": [
+                  "alter_hours"
+                ]
+              },
+              "example": {
+                "alter_hours": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Update stock recurring investment reminder time” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "description": "Empty object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/risk_gateway/client/risk_metrics": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Get Security Buying Power",
+        "description": "Gets the buying power of the current account for the specified security, including the maximum buying power and the cash buying power. Used on the recurring investment creation page to show the available buying power.\n",
+        "operationId": "getV1RiskGatewayClientRiskMetrics",
+        "parameters": [
+          {
+            "name": "counter_id",
+            "in": "query",
+            "required": true,
+            "description": "Security code in the format type/market/code (such as ST/US/AAPL or ST/HK/700)",
+            "schema": {
+              "type": "string"
+            },
+            "example": "ST/US/AAPL"
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": true,
+            "description": "Currency; pass the trading currency of the security, such as USD or HKD",
+            "schema": {
+              "type": "string"
+            },
+            "example": "USD"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request succeeded. The response body contains the result of the “Get security buying power” operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "buy_limit": {
+                              "type": "string",
+                              "description": "Maximum buying power, in the currency specified by currency in the request"
+                            },
+                            "cash_buy_limit": {
+                              "type": "string",
+                              "description": "Cash buying power, in the currency specified by currency in the request"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "The request requires trading password verification. Have the Broker App prompt the Client to enter the trading password, then retry the request.",
+            "x-business-codes": [
+              {
+                "code": 402000,
+                "description": "Enter the trading password. The current session has not passed trading password verification; the Broker App must prompt the Client to enter the trading password and retry"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 402000,
+                  "message": "Enter the trading password",
+                  "data": null
+                }
+              }
+            }
+          }
+        },
+        "x-permissions": [
+          "trade_token"
+        ]
       }
     }
   }
