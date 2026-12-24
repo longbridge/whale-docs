@@ -2195,6 +2195,43 @@
             "description": "iOS/macOS 内购（IAP）商品 id"
           }
         }
+      },
+      "DcaSmartInvestConfig": {
+        "type": "object",
+        "description": "股票定投的智能定投参数，按标的价格相对基准的偏离度调整每期定投倍数",
+        "properties": {
+          "anchor": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+              0,
+              1,
+              2
+            ],
+            "description": "智能定投模式：\n- 0：未指定\n- 1：成本模式，以定投计划的平均成本为基准\n- 2：均线模式，以标的的移动均线为基准\n"
+          },
+          "ma_period": {
+            "type": "integer",
+            "format": "int32",
+            "description": "均线周期，仅均线模式有效，如 250"
+          },
+          "lower_deviation": {
+            "type": "string",
+            "description": "偏离度区间下界，小数比例，如 -0.15 表示低于基准 15%"
+          },
+          "upper_deviation": {
+            "type": "string",
+            "description": "偏离度区间上界，小数比例，如 0.15 表示高于基准 15%"
+          },
+          "lower_multiplier": {
+            "type": "string",
+            "description": "偏离度不高于下界时的定投倍数，如 1.5"
+          },
+          "upper_multiplier": {
+            "type": "string",
+            "description": "偏离度不低于上界时的定投倍数，如 0.5"
+          }
+        }
       }
     }
   },
@@ -19696,6 +19733,1257 @@
             }
           }
         }
+      }
+    },
+    "/v1/dailycoins/create": {
+      "post": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "创建股票定投计划",
+        "description": "为指定标的创建一个股票定投计划，可按金额或按数量定投，支持每日、每周、每两周、每月四种频率，按金额定投时还可开启智能定投。用于创建定投页的确认提交。\n",
+        "operationId": "postV1DailycoinsCreate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "counter_id": {
+                    "type": "string",
+                    "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）"
+                  },
+                  "strategy_type": {
+                    "type": "string",
+                    "enum": [
+                      "FixedAmount",
+                      "FixedQuantity"
+                    ],
+                    "description": "定投方式，不传等同于 FixedAmount：\n- FixedAmount：按金额定投\n- FixedQuantity：按数量定投\n"
+                  },
+                  "per_invest_amount": {
+                    "type": "string",
+                    "description": "每期定投金额，按金额定投时传"
+                  },
+                  "per_invest_quantity": {
+                    "type": "string",
+                    "description": "每期定投手数（单位为手，不是股数），按数量定投时传"
+                  },
+                  "invest_frequency": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "Weekly",
+                      "Fortnightly",
+                      "Monthly"
+                    ],
+                    "description": "定投频率：\n- Daily：每日\n- Weekly：每周\n- Fortnightly：每两周\n- Monthly：每月\n"
+                  },
+                  "invest_day_of_week": {
+                    "type": "string",
+                    "enum": [
+                      "Mon",
+                      "Tue",
+                      "Wed",
+                      "Thu",
+                      "Fri"
+                    ],
+                    "description": "每周的定投日，仅 invest_frequency 为 Weekly、Fortnightly 时有效：\n- Mon：周一\n- Tue：周二\n- Wed：周三\n- Thu：周四\n- Fri：周五\n"
+                  },
+                  "invest_day_of_month": {
+                    "type": "string",
+                    "description": "每月的定投日，取值 1 到 28，仅 invest_frequency 为 Monthly 时有效"
+                  },
+                  "allow_margin_finance": {
+                    "type": "boolean",
+                    "description": "是否允许使用融资"
+                  },
+                  "smart_enabled": {
+                    "type": "boolean",
+                    "description": "是否开启智能定投，仅按金额定投时有效；不传默认关闭"
+                  },
+                  "smart_invest_config": {
+                    "description": "智能定投参数，开启智能定投时传；其中 ma_period 仅均线模式需要，其余字段均需传",
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/DcaSmartInvestConfig"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "counter_id",
+                  "invest_frequency"
+                ]
+              },
+              "example": {
+                "counter_id": "ST/US/AAPL",
+                "per_invest_amount": "100",
+                "invest_frequency": "Weekly",
+                "invest_day_of_week": "Mon",
+                "invest_day_of_month": "",
+                "allow_margin_finance": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“创建股票定投计划”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "plan_id": {
+                              "type": "string",
+                              "description": "新建的定投计划 ID"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/update": {
+      "post": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "修改股票定投计划",
+        "description": "修改已有股票定投计划的每期金额或数量、定投频率、定投日、是否允许融资以及智能定投参数。用于定投计划的编辑页。\n",
+        "operationId": "postV1DailycoinsUpdate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "plan_id": {
+                    "type": "string",
+                    "description": "要修改的定投计划 ID"
+                  },
+                  "strategy_type": {
+                    "type": "string",
+                    "enum": [
+                      "FixedAmount",
+                      "FixedQuantity"
+                    ],
+                    "description": "定投方式，需与原计划一致，不支持切换：\n- FixedAmount：按金额定投\n- FixedQuantity：按数量定投\n"
+                  },
+                  "per_invest_amount": {
+                    "type": "string",
+                    "description": "每期定投金额，按金额定投时传"
+                  },
+                  "per_invest_quantity": {
+                    "type": "string",
+                    "description": "每期定投手数（单位为手，不是股数），按数量定投时传"
+                  },
+                  "invest_frequency": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "Weekly",
+                      "Fortnightly",
+                      "Monthly"
+                    ],
+                    "description": "定投频率：\n- Daily：每日\n- Weekly：每周\n- Fortnightly：每两周\n- Monthly：每月\n"
+                  },
+                  "invest_day_of_week": {
+                    "type": "string",
+                    "enum": [
+                      "Mon",
+                      "Tue",
+                      "Wed",
+                      "Thu",
+                      "Fri"
+                    ],
+                    "description": "每周的定投日，仅 invest_frequency 为 Weekly、Fortnightly 时有效：\n- Mon：周一\n- Tue：周二\n- Wed：周三\n- Thu：周四\n- Fri：周五\n"
+                  },
+                  "invest_day_of_month": {
+                    "type": "string",
+                    "description": "每月的定投日，取值 1 到 28，仅 invest_frequency 为 Monthly 时有效"
+                  },
+                  "allow_margin_finance": {
+                    "type": "boolean",
+                    "description": "是否允许使用融资"
+                  },
+                  "smart_enabled": {
+                    "type": "boolean",
+                    "description": "是否开启智能定投，仅按金额定投时有效；不传表示不变更"
+                  },
+                  "smart_invest_config": {
+                    "description": "智能定投参数，开启智能定投时传；其中 ma_period 仅均线模式需要，其余字段均需传",
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/DcaSmartInvestConfig"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "plan_id",
+                  "invest_frequency"
+                ]
+              },
+              "example": {
+                "plan_id": "<PLAN_ID>",
+                "per_invest_amount": "200",
+                "invest_frequency": "Monthly",
+                "invest_day_of_week": "",
+                "invest_day_of_month": "15",
+                "allow_margin_finance": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“修改股票定投计划”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "plan_id": {
+                              "type": "string",
+                              "description": "被修改的定投计划 ID"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/toggle": {
+      "post": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "调整股票定投计划状态",
+        "description": "暂停、恢复或终止一个股票定投计划。用于定投详情页的暂停、恢复、终止操作。\n",
+        "operationId": "postV1DailycoinsToggle",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "plan_id": {
+                    "type": "string",
+                    "description": "定投计划 ID"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "Active",
+                      "Suspended",
+                      "Finished"
+                    ],
+                    "description": "要变更到的目标状态：\n- Active：恢复\n- Suspended：暂停\n- Finished：终止\n"
+                  },
+                  "remark": {
+                    "type": "string",
+                    "description": "备注"
+                  }
+                },
+                "required": [
+                  "plan_id",
+                  "status"
+                ]
+              },
+              "example": {
+                "plan_id": "<PLAN_ID>",
+                "status": "Suspended"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“调整股票定投计划状态”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "description": "空对象"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/query": {
+      "get": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "获取股票定投计划列表",
+        "description": "分页获取当前账户的股票定投计划，可按计划 ID、标的、市场、状态筛选；传 plan_id 时用于获取单个计划的详情。用于定投详情页、我的定投列表和个股页的定投订单。\n",
+        "operationId": "getV1DailycoinsQuery",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "query",
+            "required": false,
+            "description": "定投计划 ID，查询单个计划时传",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "counter_id",
+            "in": "query",
+            "required": false,
+            "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700），按标的筛选时传",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "required": false,
+            "description": "市场，如 US、HK、SG，不传表示全部市场",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "计划状态，不传表示全部；筛选多个状态时重复传该参数，如 status=Active&status=Suspended：\n- Active：进行中\n- Suspended：已暂停\n- Finished：已终止\n",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Active",
+                  "Suspended",
+                  "Finished"
+                ]
+              }
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "页码，从 1 开始",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页条数",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“获取股票定投计划列表”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "plans": {
+                              "type": "array",
+                              "description": "定投计划列表",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "plan_id": {
+                                    "type": "string",
+                                    "description": "定投计划 ID"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Active",
+                                      "Suspended",
+                                      "Finished"
+                                    ],
+                                    "description": "计划状态：\n- Active：进行中\n- Suspended：已暂停\n- Finished：已终止\n"
+                                  },
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）"
+                                  },
+                                  "stock_name": {
+                                    "type": "string",
+                                    "description": "标的名称"
+                                  },
+                                  "market": {
+                                    "type": "string",
+                                    "description": "标的所属市场，如 US、HK、SG"
+                                  },
+                                  "member_id": {
+                                    "type": "string",
+                                    "description": "用户 ID"
+                                  },
+                                  "aaid": {
+                                    "type": "string",
+                                    "description": "账户 aaid"
+                                  },
+                                  "account_channel": {
+                                    "type": "string",
+                                    "description": "Broker 渠道"
+                                  },
+                                  "display_account": {
+                                    "type": "string",
+                                    "description": "证券账户号"
+                                  },
+                                  "strategy_type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "FixedAmount",
+                                      "FixedQuantity"
+                                    ],
+                                    "description": "定投方式，为空等同于 FixedAmount：\n- FixedAmount：按金额定投\n- FixedQuantity：按数量定投\n"
+                                  },
+                                  "per_invest_amount": {
+                                    "type": "string",
+                                    "description": "每期定投金额，按金额定投时返回"
+                                  },
+                                  "per_invest_quantity": {
+                                    "type": "string",
+                                    "description": "每期定投手数（单位为手，不是股数），按数量定投时返回"
+                                  },
+                                  "buy_lot_size": {
+                                    "type": "string",
+                                    "description": "标的每手股数，美股为 1"
+                                  },
+                                  "invest_frequency": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Daily",
+                                      "Weekly",
+                                      "Fortnightly",
+                                      "Monthly"
+                                    ],
+                                    "description": "定投频率：\n- Daily：每日\n- Weekly：每周\n- Fortnightly：每两周\n- Monthly：每月\n"
+                                  },
+                                  "invest_day_of_week": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Mon",
+                                      "Tue",
+                                      "Wed",
+                                      "Thu",
+                                      "Fri"
+                                    ],
+                                    "description": "每周的定投日，仅频率为 Weekly、Fortnightly 时有效：\n- Mon：周一\n- Tue：周二\n- Wed：周三\n- Thu：周四\n- Fri：周五\n"
+                                  },
+                                  "invest_day_of_month": {
+                                    "type": "string",
+                                    "description": "每月的定投日，取值 1 到 28，仅频率为 Monthly 时有效"
+                                  },
+                                  "allow_margin_finance": {
+                                    "type": "boolean",
+                                    "description": "是否允许使用融资"
+                                  },
+                                  "alter_hours": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "定投提醒时间，表示提前多少小时提醒，0 表示不提醒"
+                                  },
+                                  "next_trd_date": {
+                                    "type": "string",
+                                    "description": "下次定投交易日期，Unix 时间戳（秒）；为 0 表示没有"
+                                  },
+                                  "issue_number": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "已定投期数"
+                                  },
+                                  "cum_amount": {
+                                    "type": "string",
+                                    "description": "累计定投金额"
+                                  },
+                                  "cum_quantity": {
+                                    "type": "string",
+                                    "description": "累计定投数量，单位为股"
+                                  },
+                                  "average_cost": {
+                                    "type": "string",
+                                    "description": "平均成本"
+                                  },
+                                  "cum_profit": {
+                                    "type": "string",
+                                    "description": "累计盈亏"
+                                  },
+                                  "smart_enabled": {
+                                    "type": "boolean",
+                                    "description": "是否开启智能定投"
+                                  },
+                                  "smart_invest_config": {
+                                    "description": "智能定投参数；关闭智能定投后仍返回原参数，从未配置过则为空",
+                                    "allOf": [
+                                      {
+                                        "$ref": "#/components/schemas/DcaSmartInvestConfig"
+                                      }
+                                    ]
+                                  },
+                                  "created_at": {
+                                    "type": "string",
+                                    "description": "创建时间，Unix 时间戳（秒）"
+                                  },
+                                  "updated_at": {
+                                    "type": "string",
+                                    "description": "更新时间，Unix 时间戳（秒）"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求未通过业务规则或输入校验。重试前，请根据业务码修正请求。",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "用户认证失败，当前登录用户名下没有可用的证券账户"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "用户认证失败",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/query-records": {
+      "get": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "获取股票定投计划执行记录",
+        "description": "分页获取指定股票定投计划的每期执行记录，包含委托、成交信息和拒绝原因。用于定投详情页的定投记录列表。\n",
+        "operationId": "getV1DailycoinsQueryRecords",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "query",
+            "required": true,
+            "description": "定投计划 ID",
+            "schema": {
+              "type": "string"
+            },
+            "example": "<PLAN_ID>"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "页码，从 1 开始",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页条数",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“获取股票定投计划执行记录”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "records": {
+                              "type": "array",
+                              "description": "定投执行记录列表",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "created_at": {
+                                    "type": "string",
+                                    "description": "创建时间，Unix 时间戳（秒）"
+                                  },
+                                  "updated_at": {
+                                    "type": "string",
+                                    "description": "更新时间，Unix 时间戳（秒）"
+                                  },
+                                  "order_id": {
+                                    "type": "string",
+                                    "description": "订单 ID，可用于跳转订单详情"
+                                  },
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "description": "订单状态，其中 RejectedStatus 表示已被拒绝"
+                                  },
+                                  "action": {
+                                    "type": "string",
+                                    "description": "买卖方向"
+                                  },
+                                  "order_type": {
+                                    "type": "string",
+                                    "description": "订单类型"
+                                  },
+                                  "price": {
+                                    "type": "string",
+                                    "description": "委托价格"
+                                  },
+                                  "quantity": {
+                                    "type": "string",
+                                    "description": "委托数量"
+                                  },
+                                  "executed_qty": {
+                                    "type": "string",
+                                    "description": "成交数量"
+                                  },
+                                  "executed_price": {
+                                    "type": "string",
+                                    "description": "成交价格"
+                                  },
+                                  "executed_amount": {
+                                    "type": "string",
+                                    "description": "成交金额"
+                                  },
+                                  "rejected_reason": {
+                                    "type": "string",
+                                    "description": "拒绝原因，订单被拒绝时返回"
+                                  },
+                                  "smart_multiplier": {
+                                    "type": "string",
+                                    "description": "本期实际采用的智能定投倍数，如 1.29；未开启智能定投时为 1"
+                                  }
+                                }
+                              }
+                            },
+                            "has_more": {
+                              "type": "boolean",
+                              "description": "是否还有更多数据"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求未通过业务规则或输入校验。重试前，请根据业务码修正请求。",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "用户认证失败，当前登录用户名下没有可用的证券账户"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "用户认证失败",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/statistic": {
+      "get": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "获取股票定投统计信息",
+        "description": "获取当前账户的股票定投汇总数据，包含累计定投金额、累计盈亏、各状态的计划数量和距离下次定投的天数，可按标的查询。用于我的定投页头部和创建定投页。\n",
+        "operationId": "getV1DailycoinsStatistic",
+        "parameters": [
+          {
+            "name": "counter_id",
+            "in": "query",
+            "required": false,
+            "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700），不传表示统计全部标的",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“获取股票定投统计信息”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "total_amount": {
+                              "type": "string",
+                              "description": "累计定投金额，币种为 USD"
+                            },
+                            "total_profit": {
+                              "type": "string",
+                              "description": "累计盈亏，币种为 USD"
+                            },
+                            "active_count": {
+                              "type": "string",
+                              "description": "进行中的计划数量"
+                            },
+                            "suspended_count": {
+                              "type": "string",
+                              "description": "已暂停的计划数量"
+                            },
+                            "finished_count": {
+                              "type": "string",
+                              "description": "已终止的计划数量"
+                            },
+                            "rest_days": {
+                              "type": "string",
+                              "description": "距离下次定投的天数"
+                            },
+                            "nearest_plans": {
+                              "type": "array",
+                              "description": "最近一个定投日对应的定投计划",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）"
+                                  },
+                                  "plan_id": {
+                                    "type": "string",
+                                    "description": "定投计划 ID"
+                                  }
+                                }
+                              }
+                            },
+                            "invested_markets": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "已有定投计划的市场，如 US、HK、SG；只统计进行中和已暂停的计划，且不受 counter_id 影响，始终返回账户的全部市场"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求未通过业务规则或输入校验。重试前，请根据业务码修正请求。",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "用户认证失败，当前登录用户名下没有可用的证券账户"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "用户认证失败",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/calc-trd-date": {
+      "post": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "试算股票定投交易日期",
+        "description": "按标的、定投频率和定投日，试算最近一次定投的交易日期。用于创建定投页选择定投时间后展示首次定投日期。\n",
+        "operationId": "postV1DailycoinsCalcTrdDate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "counter_id": {
+                    "type": "string",
+                    "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）"
+                  },
+                  "invest_frequency": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "Weekly",
+                      "Fortnightly",
+                      "Monthly"
+                    ],
+                    "description": "定投频率：\n- Daily：每日\n- Weekly：每周\n- Fortnightly：每两周\n- Monthly：每月\n"
+                  },
+                  "invest_day_of_week": {
+                    "type": "string",
+                    "enum": [
+                      "Mon",
+                      "Tue",
+                      "Wed",
+                      "Thu",
+                      "Fri"
+                    ],
+                    "description": "每周的定投日，invest_frequency 为 Weekly、Fortnightly 时必填：\n- Mon：周一\n- Tue：周二\n- Wed：周三\n- Thu：周四\n- Fri：周五\n"
+                  },
+                  "invest_day_of_month": {
+                    "type": "string",
+                    "description": "每月的定投日，取值 1 到 28，invest_frequency 为 Monthly 时必填"
+                  }
+                },
+                "required": [
+                  "counter_id",
+                  "invest_frequency"
+                ]
+              },
+              "example": {
+                "counter_id": "ST/US/AAPL",
+                "invest_frequency": "Weekly",
+                "invest_day_of_week": "Mon",
+                "invest_day_of_month": ""
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“试算股票定投交易日期”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "trade_date": {
+                              "type": "string",
+                              "description": "定投交易日期，Unix 时间戳（秒）"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "code": 0,
+                  "message": "success",
+                  "data": {
+                    "trade_date": "1798470000"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求未通过业务规则或输入校验。重试前，请根据业务码修正请求。",
+            "x-business-codes": [
+              {
+                "code": 603001,
+                "description": "非法参数，如未传 invest_frequency，或频率为 Weekly、Monthly 时未传对应的定投日"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/batch-check-support": {
+      "post": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "批量检查标的是否支持定投",
+        "description": "批量查询标的是否支持股票定投，以及支持按金额还是按数量定投。用于交易相关页面判断是否展示定投入口。\n",
+        "operationId": "postV1DailycoinsBatchCheckSupport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "counter_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "标的代码列表，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）"
+                  }
+                },
+                "required": [
+                  "counter_ids"
+                ]
+              },
+              "example": {
+                "counter_ids": [
+                  "ST/US/AAPL",
+                  "ST/HK/700"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“批量检查标的是否支持定投”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "infos": {
+                              "type": "array",
+                              "description": "各标的的定投支持情况",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "counter_id": {
+                                    "type": "string",
+                                    "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）"
+                                  },
+                                  "regular_saving_plan_type": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "enum": [
+                                      0,
+                                      1,
+                                      2,
+                                      3
+                                    ],
+                                    "description": "支持的定投方式：\n- 0：不支持定投\n- 1：仅支持按金额定投\n- 2：仅支持按数量定投\n- 3：支持按金额和按数量定投\n"
+                                  },
+                                  "support_regular_saving": {
+                                    "type": "boolean",
+                                    "description": "是否支持按金额定投；旧字段，建议改用 regular_saving_plan_type"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求未通过业务规则或输入校验。重试前，请根据业务码修正请求。",
+            "x-business-codes": [
+              {
+                "code": 602002,
+                "description": "用户认证失败，当前登录用户名下没有可用的证券账户"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 602002,
+                  "message": "用户认证失败",
+                  "data": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dailycoins/update-alter-hours": {
+      "post": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "修改股票定投提醒时间",
+        "description": "设置当前账户在股票定投执行前多久收到提醒，对账户下的定投计划统一生效。用于创建定投成功页的提醒设置。\n",
+        "operationId": "postV1DailycoinsUpdateAlterHours",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "alter_hours": {
+                    "type": "integer",
+                    "format": "int32",
+                    "enum": [
+                      0,
+                      1,
+                      6,
+                      12
+                    ],
+                    "description": "提前提醒的小时数：\n- 0：不提醒\n- 1：提前 1 小时\n- 6：提前 6 小时\n- 12：提前 12 小时\n"
+                  }
+                },
+                "required": [
+                  "alter_hours"
+                ]
+              },
+              "example": {
+                "alter_hours": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“修改股票定投提醒时间”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "description": "空对象"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/risk_gateway/client/risk_metrics": {
+      "get": {
+        "tags": [
+          "交易"
+        ],
+        "summary": "获取标的购买力",
+        "description": "获取当前账户对指定标的的购买力，包含最大购买力和现金购买力。用于创建定投页展示可用购买力。\n",
+        "operationId": "getV1RiskGatewayClientRiskMetrics",
+        "parameters": [
+          {
+            "name": "counter_id",
+            "in": "query",
+            "required": true,
+            "description": "标的代码，格式为 类型/市场/代码（如 ST/US/AAPL、ST/HK/700）",
+            "schema": {
+              "type": "string"
+            },
+            "example": "ST/US/AAPL"
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": true,
+            "description": "币种，传标的的交易币种，如 USD、HKD",
+            "schema": {
+              "type": "string"
+            },
+            "example": "USD"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "请求成功。响应体包含“获取标的购买力”操作的结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "buy_limit": {
+                              "type": "string",
+                              "description": "最大购买力，币种与请求的 currency 一致"
+                            },
+                            "cash_buy_limit": {
+                              "type": "string",
+                              "description": "现金购买力，币种与请求的 currency 一致"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "请求需要验证交易密码。请由 Broker App 引导用户输入交易密码后重试。",
+            "x-business-codes": [
+              {
+                "code": 402000,
+                "description": "请输入交易密码。当前会话未通过交易密码验证，Broker App 需引导用户输入交易密码后重试"
+              }
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope"
+                },
+                "example": {
+                  "code": 402000,
+                  "message": "请输入交易密码",
+                  "data": null
+                }
+              }
+            }
+          }
+        },
+        "x-permissions": [
+          "trade_token"
+        ]
       }
     }
   }
